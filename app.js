@@ -15,6 +15,7 @@ const compression = require('compression');
 
 const errorMiddleware = require('./middlewares/errors');
 const { noStore } = require('./middlewares/cacheControl');
+const rejectOperatorKeys = require('./middlewares/rejectOperatorKeys');
 
 const app = express();
 
@@ -64,6 +65,24 @@ const forgotPasswordLimiter = rateLimit({
   message: { success: false, message: 'Too many password reset attempts, please try again in an hour.' }
 });
 
+// OTP checks: the per-code attempt cap (5, see auth.controller) is the main
+// guard; this caps how many codes one IP can try across numbers.
+const otpVerifyLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, code: 'TOO_MANY_REQUESTS', message: "Trop de tentatives. Réessayez dans 15 minutes." }
+});
+
+const otpResendLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, code: 'TOO_MANY_REQUESTS', message: "Trop de demandes de code. Réessayez dans une heure." }
+});
+
 /* ======================
    Middlewares
 ====================== */
@@ -87,6 +106,7 @@ app.use(express.json());
 app.use(bodyParser.urlencoded({ extended: true }));
 app.use(cookieParser());
 app.use(fileUpload({ useTempFiles: true, tempFileDir: '/tmp/' }));
+app.use(rejectOperatorKeys);
 
 // B3: default every API response to `no-store` (most endpoints return
 // per-user data — reservations, wallet, notifications…). Routes serving
@@ -119,6 +139,10 @@ const cityRoutes = require('./routes/city.routes');
 app.use('/api/v1/auth/login', loginLimiter);
 app.use('/api/v1/auth/register', registerLimiter);
 app.use('/api/v1/auth/password/forgot', forgotPasswordLimiter);
+for (const p of ['verify-otp', 'password/verify-reset-otp', 'verify-phone-change', 'verify-identity', 'verify-new-phone']) {
+  app.use(`/api/v1/auth/${p}`, otpVerifyLimiter);
+}
+app.use('/api/v1/auth/resend-otp', otpResendLimiter);
 
 app.use('/api/v1/users', userRoutes);
 app.use('/api/v1/reservations', reservationRoutes);

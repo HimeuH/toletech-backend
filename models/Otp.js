@@ -5,6 +5,7 @@ const otpSchema = new mongoose.Schema({
   code: { type: String, required: true },
   expiresAt: { type: Date, required: true },
   verified: { type: Boolean, default: false },
+  attempts: { type: Number, default: 0 },  // wrong codes tried; deleted at OTP_MAX_ATTEMPTS
   email: { type: String },                // set when OTP is sent via email
   type: { type: String, enum: ['REGISTER', 'RESET', 'PHONE_NEW'], default: 'REGISTER' }
 });

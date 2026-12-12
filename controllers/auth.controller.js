@@ -28,10 +28,38 @@ const withWebOtpSuffix = (message, code) => {
   return domain ? `${message}\n@${domain} #${code}` : message;
 };
 
+const OTP_MAX_ATTEMPTS = 5;
+const newOtpCode = () => crypto.randomInt(100000, 1000000).toString();
+// Request values used in Mongo filters must be plain text, never objects.
+const asText = (v) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '');
+const sameCode = (a, b) => {
+  const x = Buffer.from(String(a));
+  const y = Buffer.from(String(b));
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+};
+const otpInvalid = () => new ErrorHandler("Code OTP invalide.", 400, 'OTP_INVALID');
+const otpLocked = () => new ErrorHandler("Trop d'essais. Demandez un nouveau code.", 429, 'OTP_TOO_MANY_ATTEMPTS');
+
+// Looks up the pending OTP for `filter` and compares `code` to it. A wrong code
+// counts one attempt (atomic $inc); at OTP_MAX_ATTEMPTS the OTP is deleted, so
+// even the right code stops working and a new one must be requested.
+const checkOtp = async (filter, code) => {
+  const otp = await Otp.findOne(filter).sort({ expiresAt: -1 });
+  if (!otp) return { error: otpInvalid() };
+  if (sameCode(otp.code, code)) return { otp };
+
+  const updated = await Otp.findOneAndUpdate({ _id: otp._id }, { $inc: { attempts: 1 } }, { new: true });
+  if (!updated || updated.attempts >= OTP_MAX_ATTEMPTS) {
+    await Otp.deleteOne({ _id: otp._id });
+    return { error: otpLocked() };
+  }
+  return { error: otpInvalid() };
+};
+
 // Helper: generate a 6-digit OTP, save to DB, and send via SMS or email
 // Controlled by OTP_CHANNEL env var: 'email' | 'sms' (default: 'sms')
 const generateAndSendOtp = async (phone, type = 'REGISTER', email = null) => {
-  const code = Math.floor(100000 + Math.random() * 900000).toString();
+  const code = newOtpCode();
   const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
 
   await Otp.deleteMany({ phone, type }); // clear previous OTPs of same type only
@@ -197,17 +225,15 @@ exports.forgotPassword = catchAsyncErrors(async (req, res, next) => {
 
 // Verify Reset OTP — returns a short-lived reset token   =>  POST /api/v1/auth/password/verify-reset-otp
 exports.verifyResetOtp = catchAsyncErrors(async (req, res, next) => {
-  const { phone, code } = req.body;
+  const phone = asText(req.body.phone);
+  const code = asText(req.body.code);
 
   if (!phone || !code) {
     return next(new ErrorHandler("Le numéro et le code OTP sont requis.", 400, 'VALIDATION_ERROR'));
   }
 
-  const otp = await Otp.findOne({ phone, code, type: 'RESET' });
-
-  if (!otp) {
-    return next(new ErrorHandler("Code OTP invalide.", 400, 'OTP_INVALID'));
-  }
+  const { otp, error } = await checkOtp({ phone, type: 'RESET' }, code);
+  if (error) return next(error);
 
   if (otp.expiresAt < new Date()) {
     await otp.deleteOne();
@@ -508,17 +534,15 @@ exports.deleteUser = catchAsyncErrors(async (req, res, next) => {
 
 // Verify OTP   =>   /api/v1/auth/verify-otp
 exports.verifyOtp = catchAsyncErrors(async (req, res, next) => {
-  const { phone, code } = req.body;
+  const phone = asText(req.body.phone);
+  const code = asText(req.body.code);
 
   if (!phone || !code) {
     return next(new ErrorHandler("Le numéro et le code OTP sont requis.", 400, 'VALIDATION_ERROR'));
   }
 
-  const otp = await Otp.findOne({ phone, code, verified: false });
-
-  if (!otp) {
-    return next(new ErrorHandler("Code OTP invalide.", 400, 'OTP_INVALID'));
-  }
+  const { otp, error } = await checkOtp({ phone, type: 'REGISTER', verified: false }, code);
+  if (error) return next(error);
 
   if (otp.expiresAt < new Date()) {
     return next(new ErrorHandler("Le code a expiré.", 400, 'OTP_EXPIRED'));
@@ -542,7 +566,7 @@ exports.verifyOtp = catchAsyncErrors(async (req, res, next) => {
 
 // Verify phone change   =>   /api/v1/auth/verify-phone-change (authenticated)
 exports.verifyPhoneChange = catchAsyncErrors(async (req, res, next) => {
-  const { code } = req.body;
+  const code = asText(req.body.code);
 
   if (!code) {
     return next(new ErrorHandler("Le code OTP est requis.", 400, 'VALIDATION_ERROR'));
@@ -553,15 +577,11 @@ exports.verifyPhoneChange = catchAsyncErrors(async (req, res, next) => {
     return next(new ErrorHandler("Aucune demande de changement de numéro en cours.", 400, 'NO_PENDING_REQUEST'));
   }
 
-  const otp = await Otp.findOne({
-    phone: currentUser.pendingPhone,
+  const { otp, error } = await checkOtp(
+    { phone: currentUser.pendingPhone, type: 'REGISTER', verified: false },
     code,
-    verified: false,
-  });
-
-  if (!otp) {
-    return next(new ErrorHandler("Code OTP invalide.", 400, 'OTP_INVALID'));
-  }
+  );
+  if (error) return next(error);
 
   if (otp.expiresAt < new Date()) {
     return next(new ErrorHandler("Le code a expiré.", 400, 'OTP_EXPIRED'));
@@ -629,11 +649,12 @@ exports.requestPhoneChange = catchAsyncErrors(async (req, res, next) => {
 
   if (user.phone) {
     // Chemin A — SMS on old number
-    const code = Math.floor(100000 + Math.random() * 900000).toString();
+    const code = newOtpCode();
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
 
     user.phoneChangeEmailCode = crypto.createHash('sha256').update(code).digest('hex');
     user.phoneChangeEmailExpiry = expiresAt;
+    user.phoneChangeEmailAttempts = 0;
     await user.save({ validateBeforeSave: false });
 
     void sendSms(
@@ -649,11 +670,12 @@ exports.requestPhoneChange = catchAsyncErrors(async (req, res, next) => {
   }
 
   // Chemin B — OTP via email
-  const code = Math.floor(100000 + Math.random() * 900000).toString();
+  const code = newOtpCode();
   const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
 
   user.phoneChangeEmailCode = crypto.createHash('sha256').update(code).digest('hex');
   user.phoneChangeEmailExpiry = expiresAt;
+  user.phoneChangeEmailAttempts = 0;
   await user.save({ validateBeforeSave: false });
 
   void sendEmail({
@@ -672,7 +694,7 @@ exports.requestPhoneChange = catchAsyncErrors(async (req, res, next) => {
 // S5-BE-03: Step 2 — verify identity OTP → returns phoneChangeToken
 // POST /api/v1/auth/verify-identity  (authenticated)
 exports.verifyIdentity = catchAsyncErrors(async (req, res, next) => {
-  const { code } = req.body;
+  const code = asText(req.body.code);
   if (!code) return next(new ErrorHandler('Le code OTP est requis', 400));
 
   const user = await User.findById(req.user.id);
@@ -689,8 +711,17 @@ exports.verifyIdentity = catchAsyncErrors(async (req, res, next) => {
   }
 
   const hashedCode = crypto.createHash('sha256').update(code).digest('hex');
-  if (hashedCode !== user.phoneChangeEmailCode) {
-    return next(new ErrorHandler('Code OTP invalide.', 400));
+  if (!sameCode(hashedCode, user.phoneChangeEmailCode)) {
+    user.phoneChangeEmailAttempts = (user.phoneChangeEmailAttempts || 0) + 1;
+    if (user.phoneChangeEmailAttempts >= OTP_MAX_ATTEMPTS) {
+      user.phoneChangeEmailCode = undefined;
+      user.phoneChangeEmailExpiry = undefined;
+      user.phoneChangeEmailAttempts = 0;
+      await user.save({ validateBeforeSave: false });
+      return next(otpLocked());
+    }
+    await user.save({ validateBeforeSave: false });
+    return next(otpInvalid());
   }
 
   // Identity confirmed — generate short-lived phoneChangeToken (15 min)
@@ -699,6 +730,7 @@ exports.verifyIdentity = catchAsyncErrors(async (req, res, next) => {
   user.phoneChangeTokenExpiry = new Date(Date.now() + 15 * 60 * 1000);
   user.phoneChangeEmailCode = undefined;
   user.phoneChangeEmailExpiry = undefined;
+  user.phoneChangeEmailAttempts = 0;
   await user.save({ validateBeforeSave: false });
 
   res.status(200).json({
@@ -744,7 +776,7 @@ exports.submitNewPhone = catchAsyncErrors(async (req, res, next) => {
   }
 
   // Send OTP to new phone
-  const code = Math.floor(100000 + Math.random() * 900000).toString();
+  const code = newOtpCode();
   const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
 
   await Otp.deleteMany({ phone: newPhone, type: 'PHONE_NEW' });
@@ -767,7 +799,7 @@ exports.submitNewPhone = catchAsyncErrors(async (req, res, next) => {
 // S5-BE-04b: Step 3b — verify new phone OTP + commit
 // POST /api/v1/auth/verify-new-phone  (authenticated)
 exports.verifyNewPhone = catchAsyncErrors(async (req, res, next) => {
-  const { code } = req.body;
+  const code = asText(req.body.code);
   if (!code) return next(new ErrorHandler('Le code OTP est requis', 400));
 
   const user = await User.findById(req.user.id);
@@ -776,10 +808,8 @@ exports.verifyNewPhone = catchAsyncErrors(async (req, res, next) => {
     return next(new ErrorHandler('Aucun numéro en attente de confirmation.', 400));
   }
 
-  const otp = await Otp.findOne({ phone: user.pendingPhone, code, type: 'PHONE_NEW', verified: false });
-  if (!otp) {
-    return next(new ErrorHandler('Code OTP invalide.', 400));
-  }
+  const { otp, error } = await checkOtp({ phone: user.pendingPhone, type: 'PHONE_NEW', verified: false }, code);
+  if (error) return next(error);
   if (otp.expiresAt < new Date()) {
     await otp.deleteOne();
     return next(new ErrorHandler('OTP expiré. Recommencez l\'étape 3.', 400));
