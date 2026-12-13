@@ -99,6 +99,7 @@ const userSchema = new mongoose.Schema(
     phoneChangeTokenExpiry: Date,
     phoneChangeEmailCode: String,    // hashed OTP when identity sent via email
     phoneChangeEmailExpiry: Date,
+    phoneChangeEmailAttempts: { type: Number, default: 0 },
 
     // B8 — rotating refresh tokens (one per signed-in device/browser), so the
     // short-lived access JWT (15 min) can be silently renewed without the

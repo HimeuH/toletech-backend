@@ -70,7 +70,7 @@ Auth endpoints return `{ success: true, user, token }` with token set in cookie.
 
 - **Docker:** Multi-stage Dockerfile (Node 18 Alpine), `docker-compose.yml` with MongoDB service
 - **AWS ECS:** GitHub Actions deploy on push to `develop` branch → ECR → ECS Fargate
-- **Kubernetes:** Config in `k8/` (2 replicas, LoadBalancer)
+- **Deploy:** docker compose on a single DigitalOcean droplet (see `toletech-infra/` and `.github/workflows/deploy-do.yml`); the old `k8/` manifests were removed.
 
 ## API Documentation
 
