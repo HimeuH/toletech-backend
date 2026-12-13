@@ -6,6 +6,8 @@ const CommissionConfig = require('../models/CommissionConfig');
 const PaymentProviderConfig = require('../models/PaymentProviderConfig');
 const Wallet = require('../models/Wallet');
 const Transaction = require('../models/Transaction');
+const ProductType = require('../models/ProductType');
+const { DEFAULT_PRODUCTS } = require('../controllers/productType.controller');
 
 dotenv.config({ path: './config/config.env' });
 
@@ -18,7 +20,27 @@ const daysFromNow = (days) => {
 const calcDays = (from, to) =>
   Math.max(1, Math.ceil((new Date(to) - new Date(from)) / (1000 * 60 * 60 * 24)));
 
+// This script wipes every collection before seeding. It only runs against a
+// local MongoDB (or the docker-compose `mongo` service), never Atlas/prod.
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]', 'mongo', 'host.docker.internal']);
+
+const assertLocalDatabase = () => {
+  const uri = process.env.MONGO_URI || '';
+  const match = uri.match(/^mongodb(\+srv)?:\/\/(?:[^@/]*@)?([^/?]+)/);
+  const hosts = match ? match[2].split(',').map((h) => h.replace(/:\d+$/, '').toLowerCase()) : [];
+  const isLocal = match && !match[1] && hosts.length > 0 && hosts.every((h) => LOCAL_HOSTS.has(h));
+  if (!isLocal) {
+    console.error(
+      '\n⛔  Seed refusé : MONGO_URI ne pointe pas vers une base locale.\n' +
+      '    Ce script EFFACE toutes les collections. Lancez-le sur MongoDB local, par exemple :\n' +
+      '    MONGO_URI=mongodb://localhost:27017/toletech npm run seeder\n',
+    );
+    process.exit(1);
+  }
+};
+
 const main = async () => {
+  assertLocalDatabase();
   try {
     await connectDB();
 
@@ -32,8 +54,12 @@ const main = async () => {
       Wallet.deleteMany({}),
       Transaction.deleteMany({}),
       CommissionConfig.deleteMany({}),
-      PaymentProviderConfig.deleteMany({})
+      PaymentProviderConfig.deleteMany({}),
+      ProductType.deleteMany({})
     ]);
+
+    // ── Product types (same list as the admin "default products" action) ──────
+    await ProductType.insertMany(DEFAULT_PRODUCTS);
 
     // ── Users ──────────────────────────────────────────────────────────────────
     const users = await User.create([
@@ -161,6 +187,14 @@ const main = async () => {
         vehiclePlate: 'DK-1234-AB',
         serviceZones: ['Dakar', 'Thiès', 'Kaolack'],
         isAvailableForTransport: true,
+        transportPricing: {
+          mode: 'BOTH',
+          perKmRate: 500,
+          fixedRoutes: [
+            { from: 'Dakar', to: 'Thiès', price: 30000 },
+            { from: 'Dakar', to: 'Kaolack', price: 60000 },
+          ],
+        },
         payoutFrequencyDays: 15,
         isActive: true,
         isVerified: true
@@ -177,6 +211,7 @@ const main = async () => {
         vehiclePlate: 'KL-5678-CD',
         serviceZones: ['Kaolack', 'Fatick', 'Ziguinchor'],
         isAvailableForTransport: true,
+        transportPricing: { mode: 'PER_KM', perKmRate: 400, fixedRoutes: [] },
         payoutFrequencyDays: 15,
         isActive: true,
         isVerified: true
@@ -404,6 +439,7 @@ const main = async () => {
       user: farmer1._id,
       createdBy: farmer1._id,
       storage: storages[0]._id,
+      product: 'Maïs',
       reservedFrom: r1From,
       reservedTo: r1To,
       status: 'CONFIRMÉ',
@@ -425,6 +461,7 @@ const main = async () => {
       user: farmer2._id,
       createdBy: farmer2._id,
       storage: storages[1]._id,
+      product: 'Arachide',
       reservedFrom: r2From,
       reservedTo: r2To,
       status: 'APPROUVÉ',
@@ -445,6 +482,7 @@ const main = async () => {
       user: farmer3._id,
       createdBy: farmer3._id,
       storage: storages[3]._id,
+      product: 'Oignon',
       reservedFrom: r3From,
       reservedTo: r3To,
       status: 'EN_ATTENTE',
@@ -463,6 +501,7 @@ const main = async () => {
       user: farmer5._id,
       createdBy: farmer5._id,
       storage: storages[2]._id,
+      product: 'Riz',
       reservedFrom: r4From,
       reservedTo: r4To,
       status: 'CONFIRMÉ',
@@ -482,6 +521,7 @@ const main = async () => {
       user: farmer4._id,
       createdBy: farmer4._id,
       storage: storages[1]._id,
+      product: 'Sésame',
       reservedFrom: daysFromNow(-20),
       reservedTo: daysFromNow(-5),
       status: 'REJETÉ',
@@ -500,6 +540,7 @@ const main = async () => {
       user: farmer6._id,
       createdBy: farmer6._id,
       storage: storages[5]._id,
+      product: 'Oignon',
       reservedFrom: daysFromNow(10),
       reservedTo: daysFromNow(25),
       status: 'ANNULÉ',
@@ -517,6 +558,7 @@ const main = async () => {
       user: farmer1._id,
       createdBy: agent1._id,
       storage: storages[4]._id,
+      product: 'Niébé',
       reservedFrom: daysFromNow(14),
       reservedTo: daysFromNow(44),
       status: 'EN_ATTENTE',
@@ -535,6 +577,7 @@ const main = async () => {
       user: farmer2._id,
       createdBy: farmer2._id,
       storage: storages[2]._id,
+      product: 'Riz',
       reservedFrom: r8From,
       reservedTo: r8To,
       status: 'CONFIRMÉ',
@@ -556,6 +599,7 @@ const main = async () => {
       user: farmer1._id,
       createdBy: farmer1._id,
       storage: storages[3]._id,
+      product: 'Oignon',
       reservedFrom: r9From,
       reservedTo: r9To,
       status: 'CONFIRMÉ',
@@ -671,6 +715,7 @@ const main = async () => {
     console.log(`    Billing ID: ${billingTest._id}  |  Amount: ${r9Amount} XOF  |  status: PENDING`);
     console.log('\n── PaymentProviderConfig: WAVE=enabled, ORANGE_MONEY=disabled');
     console.log('── CommissionConfig: STORAGE=10%, TRANSPORT=15%');
+    console.log(`── ProductTypes: ${DEFAULT_PRODUCTS.length} · Transporteurs avec tarifs : Pape Ndiaye (fixe + km), Bineta Diallo (km)`);
     console.log('── Wallets: owner1(45k) owner3(72k) transport1(18k)\n');
   } catch (error) {
     console.error('\n❌  Seed failed:', error.message);
