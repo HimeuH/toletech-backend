@@ -348,9 +348,11 @@ exports.updateReservation = catchAsyncErrors(async (req, res, next) => {
     // Capacity lock on CONFIRMÉ is done by applyConfirmationEffects below.
     if (updates.status === 'ANNULÉ' && previousStatus === 'CONFIRMÉ') {
       // Free capacity when a confirmed reservation is cancelled (admin only path)
-      await Storage.findByIdAndUpdate(reservation.storage, [
-        { $set: { reservedCapacity: { $max: [0, { $subtract: ['$reservedCapacity', converted] }] } } }
-      ]);
+      await Storage.findByIdAndUpdate(
+        reservation.storage,
+        [{ $set: { reservedCapacity: { $max: [0, { $subtract: ['$reservedCapacity', converted] }] } } }],
+        { updatePipeline: true }
+      );
     }
   }
 
@@ -471,9 +473,11 @@ exports.deleteReservation = catchAsyncErrors(async (req, res, next) => {
     const converted = storage
       ? (toStorageUnit(reservation.quantity, reservation.quantityUnit, storage.capacityUnit) ?? reservation.quantity)
       : reservation.quantity;
-    await Storage.findByIdAndUpdate(reservation.storage, [
-      { $set: { reservedCapacity: { $max: [0, { $subtract: ['$reservedCapacity', converted] }] } } }
-    ]);
+    await Storage.findByIdAndUpdate(
+      reservation.storage,
+      [{ $set: { reservedCapacity: { $max: [0, { $subtract: ['$reservedCapacity', converted] }] } } }],
+      { updatePipeline: true }
+    );
   }
 
   await Reservation.findByIdAndDelete(req.params.id);

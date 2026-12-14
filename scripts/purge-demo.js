@@ -155,9 +155,11 @@ const main = async () => {
         }
       }
       for (const { storage, converted } of capacityReleases) {
-        await Storage.findByIdAndUpdate(storage, [
-          { $set: { reservedCapacity: { $max: [0, { $subtract: ['$reservedCapacity', converted] }] } } }
-        ]);
+        await Storage.findByIdAndUpdate(
+          storage,
+          [{ $set: { reservedCapacity: { $max: [0, { $subtract: ['$reservedCapacity', converted] }] } } }],
+          { updatePipeline: true }
+        );
       }
     }
 
