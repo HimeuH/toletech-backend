@@ -5,6 +5,7 @@ const { isAuthenticatedUser, authorizeRoles } = require('../middlewares/auth');
 const validate = require('../middlewares/validate');
 const idempotency = require('../middlewares/idempotency');
 const { createReservationRules } = require('../validators/reservation.validators');
+const conditionController = require('../controllers/condition.controller');
 
 // B12 — safe retries for the offline write queue (Phase 3 §6.3) and
 // double-tap protection: opt-in via the Idempotency-Key header, a no-op for
@@ -39,6 +40,10 @@ router.put('/:id/accept-transport', isAuthenticatedUser, authorizeRoles('TRANSPO
 router.put('/:id/reject-transport', isAuthenticatedUser, authorizeRoles('TRANSPORTEUR'), idempotency, reservationController.rejectTransport);
 router.put('/:id/cancel-transport', isAuthenticatedUser, authorizeRoles('AGRICULTEUR', 'ADMIN'), idempotency, reservationController.cancelTransport);
 router.put('/:id/confirm-delivery', isAuthenticatedUser, authorizeRoles('TRANSPORTEUR'), idempotency, reservationController.confirmDelivery);
+// Constats photo de l'état de la marchandise (utils/condition.js)
+router.get('/:id/condition', isAuthenticatedUser, conditionController.getCondition);
+router.post('/:id/checkpoints', isAuthenticatedUser, idempotency, conditionController.recordCheckpoint);
+router.put('/:id/checkpoints/:stage/review', isAuthenticatedUser, idempotency, conditionController.reviewCheckpoint);
 // S8: admin adjust + dispute management
 router.put('/:id/adjust', isAuthenticatedUser, authorizeRoles('ADMIN'), reservationController.adjustReservation);
 router.put('/:id/dispute', isAuthenticatedUser, reservationController.openDispute);

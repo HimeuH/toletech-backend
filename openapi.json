@@ -1498,6 +1498,346 @@
           "AGRICULTEUR"
         ]
       }
+    },
+    "/reservations/{id}/condition": {
+      "get": {
+        "summary": "Condition timeline of a reservation (photo checkpoints)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConditionTimelineResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a party to this reservation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "x-roles": [
+          "FARMER",
+          "STORAGE_OWNER",
+          "TRANSPORTER",
+          "ADMIN",
+          "AGENT"
+        ]
+      }
+    },
+    "/reservations/{id}/checkpoints": {
+      "post": {
+        "summary": "Record a photo checkpoint",
+        "description": "DEPOT by the farmer, ENLEVEMENT and LIVRAISON by the transporter, ENTREE and SORTIE by the storage owner. 2 to 8 photos. Each stage can be recorded once. LIVRAISON also marks the transport as delivered.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional. A retry with the same key replays the first response."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "stage",
+                  "photos"
+                ],
+                "properties": {
+                  "stage": {
+                    "type": "string",
+                    "enum": [
+                      "DEPOT",
+                      "ENLEVEMENT",
+                      "LIVRAISON",
+                      "ENTREE",
+                      "SORTIE"
+                    ]
+                  },
+                  "photos": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "binary"
+                    },
+                    "minItems": 2,
+                    "maxItems": 8
+                  },
+                  "quantity": {
+                    "type": "number"
+                  },
+                  "quantityUnit": {
+                    "type": "string",
+                    "enum": [
+                      "KG",
+                      "TONNES",
+                      "LITRES",
+                      "SACS"
+                    ]
+                  },
+                  "bagKg": {
+                    "type": "number",
+                    "description": "Weight of one bag, when quantityUnit is SACS"
+                  },
+                  "temperatureC": {
+                    "type": "number"
+                  },
+                  "humidityPct": {
+                    "type": "number"
+                  },
+                  "observations": {
+                    "type": "string",
+                    "maxLength": 1000
+                  },
+                  "takenAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Recorded; returns the updated timeline",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConditionTimelineResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input or too few/many photos",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not the party that takes this checkpoint",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Checkpoint already recorded, or not possible at this reservation status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Photo upload failed; nothing was recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ]
+      }
+    },
+    "/reservations/{id}/checkpoints/{stage}/review": {
+      "put": {
+        "summary": "Accept or contest a checkpoint",
+        "description": "ENLEVEMENT, ENTREE and SORTIE are reviewed by the farmer, LIVRAISON by the storage owner, within 48 h (then accepted tacitly). Contesting opens a dispute (reason ETAT_MARCHANDISE) and requires a note.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "stage",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "DEPOT",
+                "ENLEVEMENT",
+                "LIVRAISON",
+                "ENTREE",
+                "SORTIE"
+              ]
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional. A retry with the same key replays the first response."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "decision"
+                ],
+                "properties": {
+                  "decision": {
+                    "type": "string",
+                    "enum": [
+                      "ACCEPTÉ",
+                      "CONTESTÉ"
+                    ]
+                  },
+                  "note": {
+                    "type": "string",
+                    "maxLength": 1000,
+                    "description": "Required to contest"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Reviewed; returns the updated timeline",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConditionTimelineResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid decision, or contest without a note",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not the reviewer of this checkpoint",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Reservation or checkpoint not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Already reviewed, review window closed, or stage has no reviewer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -2079,6 +2419,282 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "ConditionPhoto": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "public_id": {
+            "type": "string"
+          }
+        }
+      },
+      "Checkpoint": {
+        "type": "object",
+        "properties": {
+          "stage": {
+            "type": "string",
+            "enum": [
+              "DEPOT",
+              "ENLEVEMENT",
+              "LIVRAISON",
+              "ENTREE",
+              "SORTIE"
+            ]
+          },
+          "actor": {
+            "type": "string",
+            "description": "User id of who took it"
+          },
+          "actorRole": {
+            "type": "string",
+            "enum": [
+              "farmer",
+              "transporter",
+              "owner"
+            ]
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Server time of recording"
+          },
+          "takenAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Shot time declared by the app"
+          },
+          "photos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConditionPhoto"
+            }
+          },
+          "quantity": {
+            "type": "number"
+          },
+          "quantityUnit": {
+            "type": "string",
+            "enum": [
+              "KG",
+              "TONNES",
+              "LITRES",
+              "SACS"
+            ]
+          },
+          "bagKg": {
+            "type": "number"
+          },
+          "temperatureC": {
+            "type": "number"
+          },
+          "humidityPct": {
+            "type": "number"
+          },
+          "observations": {
+            "type": "string"
+          },
+          "review": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "ACCEPTÉ",
+                  "CONTESTÉ"
+                ]
+              },
+              "note": {
+                "type": "string"
+              },
+              "by": {
+                "type": "string"
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        }
+      },
+      "ConditionTimeline": {
+        "type": "object",
+        "description": "Photo checkpoints of a reservation. The agreed conditions are frozen at booking; the entry checkpoint is the reference the exit is compared with. No suitability judgement is made: the photos decide.",
+        "properties": {
+          "agreedConditions": {
+            "type": "object",
+            "nullable": true,
+            "description": "Frozen from the storage at booking",
+            "properties": {
+              "temperatureC": {
+                "type": "number"
+              },
+              "humidityPct": {
+                "type": "number"
+              },
+              "durationDays": {
+                "type": "number"
+              },
+              "storageType": {
+                "type": "string"
+              },
+              "fixedAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          },
+          "you": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "farmer",
+                "transporter",
+                "owner"
+              ]
+            },
+            "description": "Your roles on this reservation"
+          },
+          "contested": {
+            "type": "boolean"
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "entryVsExit": {
+            "type": "object",
+            "nullable": true,
+            "description": "ENTREE compared with SORTIE (quantities, plus exit temperature against the setpoint)"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "stage": {
+                  "type": "string",
+                  "enum": [
+                    "DEPOT",
+                    "ENLEVEMENT",
+                    "LIVRAISON",
+                    "ENTREE",
+                    "SORTIE"
+                  ]
+                },
+                "actor": {
+                  "type": "string",
+                  "enum": [
+                    "farmer",
+                    "transporter",
+                    "owner"
+                  ]
+                },
+                "reviewer": {
+                  "type": "string",
+                  "nullable": true,
+                  "enum": [
+                    "farmer",
+                    "transporter",
+                    "owner",
+                    null
+                  ]
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "FAIT",
+                    "À_FAIRE",
+                    "À_VENIR",
+                    "NON_DOCUMENTÉ"
+                  ]
+                },
+                "checkpoint": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Checkpoint"
+                    }
+                  ],
+                  "nullable": true
+                },
+                "review": {
+                  "type": "object",
+                  "nullable": true,
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "SANS_OBJET",
+                        "ACCEPTÉ",
+                        "CONTESTÉ",
+                        "ACCEPTÉ_TACITE",
+                        "EN_ATTENTE"
+                      ]
+                    },
+                    "at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "deadline": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "End of the 48 h window, while EN_ATTENTE"
+                    },
+                    "note": {
+                      "type": "string"
+                    },
+                    "by": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "comparison": {
+                  "type": "object",
+                  "nullable": true
+                },
+                "temperature": {
+                  "type": "object",
+                  "nullable": true,
+                  "description": "Reading against the agreed setpoint (±2 °C tolerance)",
+                  "properties": {
+                    "reading": {
+                      "type": "number"
+                    },
+                    "agreed": {
+                      "type": "number"
+                    },
+                    "deviation": {
+                      "type": "number"
+                    },
+                    "withinTolerance": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "canRecord": {
+                  "type": "boolean"
+                },
+                "canReview": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      },
+      "ConditionTimelineResponse": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "data": {
+            "$ref": "#/components/schemas/ConditionTimeline"
           }
         }
       }

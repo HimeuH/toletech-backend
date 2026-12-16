@@ -35,6 +35,9 @@ const notificationSchema = new mongoose.Schema(
         'PAYOUT_SENT',
         'TRANSPORT_EXPIRING',
         'CAPACITY_LOW',
+        // Constats photo (utils/condition.js)
+        'CONDITION_RECORDED',
+        'CONDITION_CONTESTED',
         'GENERAL'
       ],
       required: true

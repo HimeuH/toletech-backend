@@ -76,6 +76,13 @@ exports.createReservation = catchAsyncErrors(async (req, res, next) => {
   const { storage: storageId, reservedFrom, reservedTo, product, notes, quantity, quantityUnit } = req.body;
   const data = { storage: storageId, reservedFrom, reservedTo, product, notes, quantity, quantityUnit };
 
+  // Conditions sous lesquelles l'état d'entrée doit être conservé (consigne déclarée de l'espace)
+  const storageForConditions = storageId ? await Storage.findById(storageId).select('conditions storageType') : null;
+  if (storageForConditions && reservedFrom && reservedTo) {
+    const { agreedConditionsFrom } = require('../utils/condition');
+    data.agreedConditions = agreedConditionsFrom(storageForConditions, reservedFrom, reservedTo);
+  }
+
   // Transporter picked in the booking wizard: only stored here. The request
   // is sent to the transporter once the reservation is CONFIRMÉ (see
   // applyConfirmationEffects in utils/reservationLifecycle.js), with the wizard's estimate as the
@@ -656,10 +663,9 @@ exports.confirmDelivery = catchAsyncErrors(async (req, res, next) => {
     return next(new ErrorHandler('Mission not in ACCEPTÉ state', 400));
   }
 
-  reservation.transportStatus = 'LIVRÉ';
-  reservation.deliveredAt = new Date();
-
   // B17 — optional proof-of-delivery photo (redesign plan §5.2 step 4).
+  // The mobile app documents delivery with a LIVRAISON checkpoint instead
+  // (POST /:id/checkpoints), which calls markDelivered itself.
   const photoFile = req.files?.deliveryPhoto;
   if (photoFile) {
     const { validateImages, uploadImage } = require('../utils/imageUpload');
@@ -668,6 +674,16 @@ exports.confirmDelivery = catchAsyncErrors(async (req, res, next) => {
     reservation.deliveryPhoto = await uploadImage(photoFile, { folder: 'delivery-proofs' });
   }
 
+  await exports.markDelivered(reservation);
+  res.status(200).json({ success: true, data: reservation });
+});
+
+// Delivery side effects, shared by confirmDelivery and the LIVRAISON checkpoint
+// (controllers/condition.controller.js): LIVRÉ, farmer notified, transporter
+// credited if the billing is already paid.
+exports.markDelivered = async (reservation) => {
+  reservation.transportStatus = 'LIVRÉ';
+  reservation.deliveredAt = new Date();
   await reservation.save();
 
   // S3-BE-07: notify the farmer
@@ -691,9 +707,7 @@ exports.confirmDelivery = catchAsyncErrors(async (req, res, next) => {
   } catch (err) {
     console.error('[transport payment]', err.message);
   }
-
-  res.status(200).json({ success: true, data: reservation });
-});
+};
 
 // GET /api/v1/reservations/transport-missions — transporter sees their missions
 exports.getTransportMissions = catchAsyncErrors(async (req, res, next) => {

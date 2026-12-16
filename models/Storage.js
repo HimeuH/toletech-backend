@@ -67,6 +67,12 @@ const storageSchema = new mongoose.Schema(
     },
     productType: String,         // legacy single-value field
     acceptedProducts: [String],  // multi-product list declared by owner
+    // Consigne déclarée par le propriétaire (chambre froide surtout). Figée sur chaque réservation
+    // dans agreedConditions : c'est sous ces conditions que l'état d'entrée doit être conservé.
+    conditions: {
+      temperatureC: { type: Number, min: -40, max: 60 },
+      humidityPct: { type: Number, min: 0, max: 100 }
+    },
     isAvailable: {
       type: Boolean,
       default: true

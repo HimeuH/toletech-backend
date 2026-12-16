@@ -25,6 +25,8 @@ const CATEGORY_BY_TYPE = {
   DISPUTE_OPENED: 'compte',
   DISPUTE_RESOLVED: 'compte',
   CAPACITY_LOW: 'compte',
+  CONDITION_RECORDED: 'reservations',
+  CONDITION_CONTESTED: 'reservations',
   GENERAL: 'compte',
 };
 
@@ -36,6 +38,7 @@ const CRITICAL_TYPES = new Set([
   'PAYMENT_CONFIRMED',
   'TRANSPORT_EXPIRING',
   'DISPUTE_OPENED',
+  'CONDITION_CONTESTED',
 ]);
 
 function resolveNotificationCategory(type) {

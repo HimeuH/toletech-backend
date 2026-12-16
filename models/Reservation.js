@@ -78,6 +78,38 @@ const reservationSchema = new mongoose.Schema(
       url: String,
     },
 
+    // Suivi de l'état par constats photo (utils/condition.js). Conditions convenues figées à la
+    // réservation depuis la consigne de l'espace.
+    agreedConditions: {
+      temperatureC: Number,
+      humidityPct: Number,
+      durationDays: Number,
+      storageType: String,
+      fixedAt: Date
+    },
+    checkpoints: [
+      {
+        stage: { type: String, enum: ['DEPOT', 'ENLEVEMENT', 'LIVRAISON', 'ENTREE', 'SORTIE'], required: true },
+        actor: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+        actorRole: { type: String, enum: ['farmer', 'transporter', 'owner'], required: true },
+        at: { type: Date, default: Date.now },     // enregistrement serveur
+        takenAt: Date,                              // prise de vue déclarée par l'app
+        photos: [{ public_id: String, url: String, _id: false }],
+        quantity: Number,
+        quantityUnit: { type: String, enum: ['KG', 'TONNES', 'LITRES', 'SACS'] },
+        bagKg: Number,
+        temperatureC: Number,                       // relevé au moment du constat (entrepôt)
+        humidityPct: Number,
+        observations: String,
+        review: {
+          status: { type: String, enum: ['ACCEPTÉ', 'CONTESTÉ'] },
+          by: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+          at: Date,
+          note: String
+        }
+      }
+    ],
+
     // S8-BE-01: litige
     dispute: {
       status: {
@@ -91,7 +123,8 @@ const reservationSchema = new mongoose.Schema(
       openedAt: Date,
       resolvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
       resolvedAt: Date,
-      resolution: String
+      resolution: String,
+      checkpointStage: String // constat contesté à l'origine du litige
     }
   },
   { timestamps: true }
