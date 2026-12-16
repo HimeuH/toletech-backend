@@ -28,10 +28,12 @@ exports.createReview = catchAsyncErrors(async (req, res, next) => {
 
   // For TRANSPORTER review: reservation must have been delivered
   if (targetType === 'TRANSPORTER') {
-    if (reservation.transportStatus !== 'LIVRÉ') {
+    const { missionOfReservation } = require('../utils/missions');
+    const mission = await missionOfReservation(reservation);
+    if (mission?.status !== 'DELIVERED') {
       return next(new ErrorHandler('Transport review requires a delivered mission', 400));
     }
-    if (reservation.transporter?.toString() !== targetId) {
+    if (mission.transporter?.toString() !== targetId) {
       return next(new ErrorHandler('Transporter does not match this reservation', 400));
     }
   }

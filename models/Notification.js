@@ -35,6 +35,10 @@ const notificationSchema = new mongoose.Schema(
         'PAYOUT_SENT',
         'TRANSPORT_EXPIRING',
         'CAPACITY_LOW',
+        // TT-15 — supply requests from processors
+        'SUPPLY_REQUEST_SUBMITTED',
+        'SUPPLY_REQUEST_ASSIGNED',
+        'SUPPLY_REQUEST_UPDATED',
         'GENERAL'
       ],
       required: true

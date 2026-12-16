@@ -52,31 +52,15 @@ const reservationSchema = new mongoose.Schema(
       }
     ],
 
-    // S3-BE-01: transport integration
-    needsTransport: { type: Boolean, default: false },
-    pickupLocation: String,                       // where transporter picks up goods
-    proposedTransportFee: { type: Number, default: 0 }, // fee proposed by farmer after phone negotiation
-    transportFee: { type: Number, default: 0 },   // locked fee once transporter accepts
-    transporter: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
-    transportStatus: {
-      type: String,
-      enum: ['NONE', 'DEMANDÉ', 'ACCEPTÉ', 'REJETÉ', 'LIVRÉ'],
-      default: 'NONE'
-    },
-    transportRequestedAt: Date,
-    transportAcceptedAt: Date,
-    transportRejectedAt: Date,
-    transportRejectionNote: String,               // optional note from transporter on rejection
-    // B14 — reason chips on the transporter's refuse sheet, e.g. "Trop loin",
-    // "Prix trop bas", "Pas disponible", "Autre" (redesign plan §5.2 step 3).
-    transportRejectionReasonCode: String,
-    transportExpiresAt: Date,                     // auto-reset if transporter doesn't respond (48h)
-    deliveredAt: Date,
-    // B17 — optional proof-of-delivery photo, uploaded by the transporter on confirm-delivery.
-    deliveryPhoto: {
-      public_id: String,
-      url: String,
-    },
+    // Transport (farm → storage) lives in a Mission (models/Mission.js);
+    // this points to the latest one. Older missions: Mission.find({ reservation }).
+    mission: { type: mongoose.Schema.Types.ObjectId, ref: 'Mission' },
+
+    // TT-15 — a stored reservation is a lot that can be sold to a processor.
+    // Balance in kg = quantity (kg) − allocatedQty − withdrawnQty.
+    lotRef: { type: String, unique: true, sparse: true },
+    allocatedQty: { type: Number, default: 0, min: 0 }, // kg promised to supply requests
+    withdrawnQty: { type: Number, default: 0, min: 0 }, // kg physically taken out
 
     // S8-BE-01: litige
     dispute: {
@@ -96,5 +80,12 @@ const reservationSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+
+// Every new reservation gets a readable lot reference (LOT-2027-0001).
+reservationSchema.pre('save', async function assignLotRef() {
+  if (this.lotRef) return;
+  const { nextReference } = require('../utils/reference');
+  this.lotRef = await nextReference('LOT');
+});
 
 module.exports = mongoose.model('Reservation', reservationSchema);

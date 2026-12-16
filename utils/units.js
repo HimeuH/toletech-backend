@@ -31,4 +31,33 @@ function distanceKm([lng1, lat1], [lng2, lat2]) {
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-module.exports = { toStorageUnit, distanceKm };
+// TT-15 — supply works in kg. LITRES (and anything else) cannot be converted
+// and returns null: such lots are left out of the stock search.
+const KG_PER_UNIT = { KG: 1, TONNES: 1000 };
+
+function toKg(quantity, unit) {
+  const factor = KG_PER_UNIT[unit];
+  if (!factor || !quantity) return null;
+  return quantity * factor;
+}
+
+// Same conversion as toKg, as a MongoDB expression on a Reservation document.
+const quantityKgExpr = {
+  $switch: {
+    branches: [
+      { case: { $eq: ['$quantityUnit', 'KG'] }, then: { $ifNull: ['$quantity', 0] } },
+      { case: { $eq: ['$quantityUnit', 'TONNES'] }, then: { $multiply: [{ $ifNull: ['$quantity', 0] }, 1000] } },
+    ],
+    default: 0,
+  },
+};
+
+// Lot balance still available for new allocations, in kg.
+const availableKgExpr = {
+  $subtract: [
+    quantityKgExpr,
+    { $add: [{ $ifNull: ['$allocatedQty', 0] }, { $ifNull: ['$withdrawnQty', 0] }] },
+  ],
+};
+
+module.exports = { toStorageUnit, distanceKm, toKg, quantityKgExpr, availableKgExpr };

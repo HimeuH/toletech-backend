@@ -6,6 +6,10 @@ const Invoice = require('./Invoice');
 const Otp = require('./Otp');
 const CommissionConfig = require('./CommissionConfig');
 const PaymentProviderConfig = require('./PaymentProviderConfig');
+const Mission = require('./Mission');
+const SupplyRequest = require('./SupplyRequest');
+const SupplyAllocation = require('./SupplyAllocation');
+const Counter = require('./Counter');
 
 module.exports = {
   User,
@@ -15,5 +19,9 @@ module.exports = {
   Invoice,
   Otp,
   CommissionConfig,
-  PaymentProviderConfig
+  PaymentProviderConfig,
+  Mission,
+  SupplyRequest,
+  SupplyAllocation,
+  Counter
 };

@@ -8,7 +8,7 @@
  *   MONGO_URI="mongodb+srv://.../toletech?..." node scripts/purge-demo.js --apply
  */
 const mongoose = require('mongoose');
-const { User, Storage, Reservation, Billing, Otp } = require('../models');
+const { User, Storage, Reservation, Billing, Otp, Mission, SupplyRequest, SupplyAllocation } = require('../models');
 const CommissionConfig = require('../models/CommissionConfig');
 const Wallet = require('../models/Wallet');
 const Transaction = require('../models/Transaction');
@@ -49,15 +49,19 @@ const main = async () => {
 
     // A REAL farmer's booking that only uses the demo transporter can't be
     // deleted automatically — stop and let an admin cancel the transport first.
-    const transportOnly = await Reservation.find({
+    const transportOnly = await Mission.find({
       transporter: { $in: userIds },
-      _id: { $nin: resIds }
-    }).select('_id');
+      status: { $in: ['PROPOSED', 'ACCEPTED', 'IN_PROGRESS'] },
+      reservation: { $nin: resIds }
+    }).select('reference');
     if (transportOnly.length) {
       throw new Error(
-        `Real reservation(s) use a demo transporter — cancel their transport in the admin first:\n  ${transportOnly.map((r) => r._id).join('\n  ')}`
+        `Real mission(s) use a demo transporter — cancel them in the admin first:\n  ${transportOnly.map((m) => m.reference).join('\n  ')}`
       );
     }
+
+    const supplyRequests = await SupplyRequest.find({ transformer: { $in: userIds } }).select('_id');
+    const supplyIds = supplyRequests.map((r) => r._id);
 
     const realBookingsOnDemo = reservations.filter((r) => !idSet.has(String(r.user)));
     if (realBookingsOnDemo.length) {
@@ -103,6 +107,17 @@ const main = async () => {
       ['ProviderBalances', ProviderBalance, { provider: { $in: userIds } }],
       ['PaymentIntents', PaymentIntent, { billingId: { $in: billingIds } }],
       ['Billings', Billing, { _id: { $in: billingIds } }],
+      ['Missions', Mission, {
+        $or: [
+          { reservation: { $in: resIds } },
+          { supplyRequest: { $in: supplyIds } },
+          { transporter: { $in: userIds } }
+        ]
+      }],
+      ['SupplyAllocations', SupplyAllocation, {
+        $or: [{ supplyRequest: { $in: supplyIds } }, { reservation: { $in: resIds } }]
+      }],
+      ['SupplyRequests', SupplyRequest, { _id: { $in: supplyIds } }],
       ['Reviews', Review, {
         $or: [
           { reviewer: { $in: userIds } },

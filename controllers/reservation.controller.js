@@ -6,12 +6,30 @@ const catchAsyncErrors = require('../middlewares/catchAsyncErrors');
 const ErrorHandler = require('../utils/errorHandler');
 const paginate = require('../utils/paginate');
 const notify = require('../utils/notify');
-const { toStorageUnit } = require('../utils/units');
+const { toStorageUnit, toKg } = require('../utils/units');
+
+// TT-15 — a lot already allocated to or taken by a processor cannot shrink
+// below what is used. Returns an error message or null.
+const lotQuantityError = (reservation, quantity, quantityUnit) => {
+  if (quantity === undefined && quantityUnit === undefined) return null;
+  const used = (reservation.allocatedQty || 0) + (reservation.withdrawnQty || 0);
+  if (!used) return null;
+  const kg = toKg(quantity ?? reservation.quantity, quantityUnit ?? reservation.quantityUnit);
+  return kg === null || kg < used ? `Ce lot a déjà ${used} kg affectés ou sortis pour un transformateur` : null;
+};
 const { computeStorageAmount } = require('../utils/pricing');
 const { computeCommission } = require('../utils/payment');
 const { computeEstimate } = require('../utils/senegalCities');
 const { statusCounts } = require('../utils/statusCounts');
-const { checkCapacityForConfirm, requestTransport, applyConfirmationEffects } = require('../utils/reservationLifecycle');
+const { checkCapacityForConfirm, applyConfirmationEffects } = require('../utils/reservationLifecycle');
+const missions = require('../utils/missions');
+
+// Latest transport mission of a reservation, for lists and detail pages.
+const MISSION_POPULATE = {
+  path: 'mission',
+  select: 'reference status proposedFee fee transporter expiresAt requestedAt acceptedAt deliveredAt rejectionNote stops',
+  populate: { path: 'transporter', select: 'name phone' },
+};
 
 // Helper: attach billing totalAmount to a list of reservation documents
 const attachBillings = async (reservations) => {
@@ -24,18 +42,6 @@ const attachBillings = async (reservations) => {
     return b ? { ...plain, billing: { totalAmount: b.totalAmount, storageAmount: b.storageAmount, transportAmount: b.transportAmount, status: b.status } } : plain;
   });
 };
-
-// B17/§5.2 — net-earnings preview for a mission's proposed/agreed transport
-// fee, using the same computeCommission the eventual payout is built from.
-const withTransportCommission = async (reservation) => {
-  const plain = reservation.toObject ? reservation.toObject() : reservation;
-  const fee = plain.transportStatus === 'DEMANDÉ' ? plain.proposedTransportFee : plain.transportFee;
-  if (!fee) return plain;
-  const storageId = typeof plain.storage === 'object' ? plain.storage?._id : plain.storage;
-  const { commissionAmount } = await computeCommission(fee, 'TRANSPORT', { storageId });
-  return { ...plain, transportCommission: commissionAmount, transportNet: fee - commissionAmount };
-};
-
 
 exports.createReservation = catchAsyncErrors(async (req, res, next) => {
   // BE-024: agent proxy — reserve on behalf of a farmer
@@ -71,24 +77,26 @@ exports.createReservation = catchAsyncErrors(async (req, res, next) => {
     }
   }
 
-  // Whitelist client fields — transportStatus/transportFee/status etc. are
+  // Whitelist client fields — status, mission, lot balances etc. are
   // server-managed and must never be set from the request body.
   const { storage: storageId, reservedFrom, reservedTo, product, notes, quantity, quantityUnit } = req.body;
   const data = { storage: storageId, reservedFrom, reservedTo, product, notes, quantity, quantityUnit };
 
-  // Transporter picked in the booking wizard: only stored here. The request
-  // is sent to the transporter once the reservation is CONFIRMÉ (see
-  // applyConfirmationEffects in utils/reservationLifecycle.js), with the wizard's estimate as the
-  // proposed fee — transportFee stays 0 until the transporter accepts.
-  if (req.body.needsTransport) {
-    data.needsTransport = true;
-    if (req.body.pickupLocation) data.pickupLocation = req.body.pickupLocation;
-    if (req.body.transporter) {
-      const transporter = await User.exists({ _id: req.body.transporter, roles: 'TRANSPORTEUR' });
-      if (!transporter) return next(new ErrorHandler('Transporteur introuvable', 400));
-      data.transporter = req.body.transporter;
-      const fee = Number(req.body.transportFee);
-      if (fee > 0) data.proposedTransportFee = fee;
+  // Transporter picked in the booking wizard: a DRAFT mission is created
+  // with the reservation and sent to the transporter once the reservation is
+  // CONFIRMÉ (applyConfirmationEffects in utils/reservationLifecycle.js),
+  // with the wizard's estimate as the proposed fee.
+  let wizardTransport = null;
+  if (req.body.needsTransport && req.body.transporter) {
+    const transporter = await User.exists({ _id: req.body.transporter, roles: 'TRANSPORTEUR' });
+    if (!transporter) return next(new ErrorHandler('Transporteur introuvable', 400));
+    const fee = Math.round(Number(req.body.transportFee));
+    if (fee > 0) {
+      wizardTransport = {
+        transporterId: req.body.transporter,
+        proposedFee: fee,
+        pickupLocation: req.body.pickupLocation,
+      };
     }
   }
 
@@ -98,6 +106,10 @@ exports.createReservation = catchAsyncErrors(async (req, res, next) => {
     createdBy: req.user.id,
     statusHistory: [{ status: 'EN_ATTENTE', changedBy: req.user.id }]
   });
+
+  if (wizardTransport) {
+    await missions.createReservationMission(reservation, wizardTransport, req.user.id);
+  }
 
   // BE-020: notify storage owner of new request
   const storage = await Storage.findById(reservation.storage).select('owner name');
@@ -206,7 +218,7 @@ exports.getAllReservations = catchAsyncErrors(async (req, res, next) => {
 
   const result = await paginate(
     Reservation, query, page, limit,
-    [{ path: 'user', select: 'name email phone' }, { path: 'storage', select: 'name location costPerKgPerDay' }]
+    [{ path: 'user', select: 'name email phone' }, { path: 'storage', select: 'name location costPerKgPerDay' }, MISSION_POPULATE]
   );
   result.data = await attachBillings(result.data);
   res.status(200).json({ success: true, ...result });
@@ -223,7 +235,8 @@ exports.getMyReservations = catchAsyncErrors(async (req, res, next) => {
       Reservation, query, page, limit,
       [
         { path: 'user', select: 'name email phone' },
-        { path: 'storage', select: 'name location address costPerKgPerDay' }
+        { path: 'storage', select: 'name location address costPerKgPerDay' },
+        MISSION_POPULATE
       ]
     ),
     statusCounts(Reservation, baseQuery),
@@ -244,7 +257,7 @@ exports.getOwnerReservations = catchAsyncErrors(async (req, res, next) => {
   const [result, counts] = await Promise.all([
     paginate(
       Reservation, query, page, limit,
-      [{ path: 'user', select: 'name email phone' }, { path: 'storage', select: 'name location address costPerKgPerDay' }]
+      [{ path: 'user', select: 'name email phone' }, { path: 'storage', select: 'name location address costPerKgPerDay' }, MISSION_POPULATE]
     ),
     statusCounts(Reservation, baseQuery),
   ]);
@@ -316,6 +329,9 @@ exports.updateReservation = catchAsyncErrors(async (req, res, next) => {
     if (capacityError) return next(new ErrorHandler(capacityError, 400));
   }
 
+  const lotError = lotQuantityError(reservation, updates.quantity, updates.quantityUnit);
+  if (lotError) return next(new ErrorHandler(lotError, 400, 'LOT_IN_USE'));
+
   // Apply editable fields
   const editableFields = ['reservedFrom', 'reservedTo', 'notes', 'quantity', 'quantityUnit', 'product'];
   editableFields.forEach(field => {
@@ -352,6 +368,10 @@ exports.updateReservation = catchAsyncErrors(async (req, res, next) => {
         { $set: { reservedCapacity: { $max: [0, { $subtract: ['$reservedCapacity', converted] }] } } }
       ]);
     }
+  }
+
+  if (['ANNULÉ', 'REJETÉ'].includes(updates.status) && updates.status !== previousStatus) {
+    await missions.cancelPendingReservationMission(reservation, req.user.id, `Réservation ${updates.status === 'ANNULÉ' ? 'annulée' : 'refusée'}`);
   }
 
   // BE-020: notify owner when farmer cancels
@@ -414,6 +434,7 @@ exports.respondToReservation = catchAsyncErrors(async (req, res, next) => {
   await reservation.save();
 
   if (reservation.status === 'CONFIRMÉ') await applyConfirmationEffects(reservation);
+  else await missions.cancelPendingReservationMission(reservation, req.user.id, 'Réservation refusée');
 
   // BE-020: notify farmer of confirmation/rejection (with SMS for critical events — BE-021)
   const confirmed = reservation.status === 'CONFIRMÉ';
@@ -439,21 +460,21 @@ exports.getReservationById = catchAsyncErrors(async (req, res, next) => {
   const reservation = await Reservation.findById(req.params.id)
     .populate('user', 'name email phone')
     .populate({ path: 'storage', populate: { path: 'owner', select: 'name email' } })
-    .populate('transporter', 'name phone');
+    .populate(MISSION_POPULATE);
 
   if (!reservation) return next(new ErrorHandler('Reservation not found', 404));
 
   const isOwner = reservation.user?._id?.toString() === req.user.id;
   const isStorageOwner = reservation.storage?.owner?._id?.toString() === req.user.id;
-  const isTransporter = reservation.transporter?._id?.toString() === req.user.id;
+  // The transporter of the current mission may read the reservation.
+  const isTransporter = reservation.mission?.transporter?._id?.toString() === req.user.id;
 
   const isPrivileged = req.user.roles.includes('ADMIN') || req.user.roles.includes('AGENT');
   if (!isPrivileged && !isOwner && !isStorageOwner && !isTransporter) {
     return next(new ErrorHandler('Forbidden', 403));
   }
 
-  const data = isTransporter ? await withTransportCommission(reservation) : reservation;
-  res.status(200).json({ success: true, data });
+  res.status(200).json({ success: true, data: reservation });
 });
 
 // Delete reservation
@@ -480,238 +501,7 @@ exports.deleteReservation = catchAsyncErrors(async (req, res, next) => {
   res.status(200).json({ success: true, message: 'Deleted successfully' });
 });
 
-// S3-BE-03: Farmer requests a transporter for a confirmed reservation
-exports.assignTransporter = catchAsyncErrors(async (req, res, next) => {
-  const { transporterId, proposedTransportFee, pickupLocation } = req.body;
-
-  if (!transporterId) return next(new ErrorHandler('transporterId est requis', 400));
-  if (!proposedTransportFee || proposedTransportFee <= 0) {
-    return next(new ErrorHandler('proposedTransportFee (XOF) est requis', 400));
-  }
-
-  const reservation = await Reservation.findById(req.params.id);
-  if (!reservation) return next(new ErrorHandler('Reservation not found', 404));
-
-  if (reservation.status !== 'CONFIRMÉ') {
-    return next(new ErrorHandler('Transport can only be assigned to confirmed reservations', 400));
-  }
-
-  // Only the farmer who owns the reservation or an admin can assign
-  if (!req.user.roles.includes('ADMIN') && reservation.user?.toString() !== req.user.id) {
-    return next(new ErrorHandler('Forbidden', 403));
-  }
-
-  // Block if a request is already pending
-  if (reservation.transportStatus === 'DEMANDÉ') {
-    return next(new ErrorHandler('Une demande de transport est déjà en cours', 400));
-  }
-  if (reservation.transportStatus === 'ACCEPTÉ') {
-    return next(new ErrorHandler('Un transporteur a déjà accepté cette mission', 400));
-  }
-
-  const transporter = await User.findOne({ _id: transporterId, roles: 'TRANSPORTEUR', isAvailableForTransport: true });
-  if (!transporter) return next(new ErrorHandler('Transporteur non disponible', 404));
-
-  await requestTransport(reservation, {
-    transporterId,
-    proposedTransportFee,
-    pickupLocation,
-    farmerName: req.user.name,
-  });
-
-  res.status(200).json({ success: true, data: reservation });
-});
-
-// S3-BE-04: Transporter accepts the mission and locks the proposed fee
-exports.acceptTransport = catchAsyncErrors(async (req, res, next) => {
-  const reservation = await Reservation.findById(req.params.id);
-  if (!reservation) return next(new ErrorHandler('Reservation not found', 404));
-
-  if (reservation.transporter?.toString() !== req.user.id) {
-    return next(new ErrorHandler('Forbidden', 403));
-  }
-
-  if (reservation.transportStatus !== 'DEMANDÉ') {
-    return next(new ErrorHandler('Mission not in DEMANDÉ state', 400));
-  }
-
-  // Lock the agreed fee from farmer's proposal
-  reservation.transportFee = reservation.proposedTransportFee;
-  reservation.transportStatus = 'ACCEPTÉ';
-  reservation.transportAcceptedAt = new Date();
-  reservation.transportExpiresAt = undefined;
-  await reservation.save();
-
-  // Update billing to include the locked transport fee
-  const transportFee = reservation.transportFee;
-  const existingBilling = await Billing.findOne({ reservation: reservation._id });
-  if (existingBilling && transportFee > 0) {
-    existingBilling.transportAmount = transportFee;
-    existingBilling.totalAmount = existingBilling.storageAmount + transportFee;
-    await existingBilling.save();
-  }
-
-  const transporter = await User.findById(req.user.id).select('name');
-
-  const templates = require('../utils/notificationTemplates');
-  const tpl = templates.TRANSPORT_ACCEPTED({
-    transporterName: transporter?.name || 'Le transporteur',
-    agreedFee: reservation.transportFee
-  });
-
-  await notify(
-    reservation.user,
-    'TRANSPORT_ACCEPTED',
-    tpl.title,
-    tpl.inApp,
-    { reservationId: reservation._id },
-    { sms: true, smsText: tpl.sms, waText: tpl.whatsapp }
-  ).catch(err => console.error('Notification error:', err.message));
-
-  res.status(200).json({ success: true, data: reservation });
-});
-
-// S3-BE-04b: Transporter rejects the mission — farmer can renegotiate and retry
-exports.rejectTransport = catchAsyncErrors(async (req, res, next) => {
-  const reservation = await Reservation.findById(req.params.id);
-  if (!reservation) return next(new ErrorHandler('Reservation not found', 404));
-
-  if (reservation.transporter?.toString() !== req.user.id) {
-    return next(new ErrorHandler('Forbidden', 403));
-  }
-
-  if (reservation.transportStatus !== 'DEMANDÉ') {
-    return next(new ErrorHandler('Mission not in DEMANDÉ state', 400));
-  }
-
-  const { note, reasonCode } = req.body;
-
-  const transporter = await User.findById(req.user.id).select('name');
-
-  // Keep transporter linked so they can see the rejected mission in history,
-  // but mark as REJETÉ and clear fields so farmer can request a different transporter
-  reservation.transportStatus = 'REJETÉ';
-  reservation.needsTransport = false;
-  reservation.proposedTransportFee = 0;
-  reservation.transportRejectedAt = new Date();
-  reservation.transportRejectionNote = note || '';
-  reservation.transportRejectionReasonCode = reasonCode || null;
-  reservation.transportExpiresAt = undefined;
-  await reservation.save();
-
-  const templates = require('../utils/notificationTemplates');
-  const tpl = templates.TRANSPORT_REJECTED({
-    transporterName: transporter?.name || 'Le transporteur',
-    note: note || ''
-  });
-
-  await notify(
-    reservation.user,
-    'TRANSPORT_REJECTED',
-    tpl.title,
-    tpl.inApp,
-    { reservationId: reservation._id },
-    { sms: true, smsText: tpl.sms, waText: tpl.whatsapp }
-  ).catch(err => console.error('Notification error:', err.message));
-
-  res.status(200).json({ success: true, message: 'Demande de transport refusée' });
-});
-
-// S3-BE-05: Farmer cancels pending transport request
-exports.cancelTransport = catchAsyncErrors(async (req, res, next) => {
-  const reservation = await Reservation.findById(req.params.id);
-  if (!reservation) return next(new ErrorHandler('Reservation not found', 404));
-
-  const isFarmer = reservation.user?.toString() === req.user.id;
-  if (!isFarmer && !req.user.roles.includes('ADMIN')) {
-    return next(new ErrorHandler('Forbidden', 403));
-  }
-
-  if (reservation.transportStatus !== 'DEMANDÉ') {
-    return next(new ErrorHandler('Aucune demande de transport en attente', 400));
-  }
-
-  reservation.transportStatus = 'NONE';
-  reservation.needsTransport = false;
-  reservation.transporter = undefined;
-  reservation.proposedTransportFee = 0;
-  reservation.pickupLocation = undefined;
-  reservation.transportRequestedAt = undefined;
-  reservation.transportExpiresAt = undefined;
-  await reservation.save();
-
-  res.status(200).json({ success: true, message: 'Demande de transport annulée' });
-});
-
-// S3-BE-04: Transporter confirms delivery
-exports.confirmDelivery = catchAsyncErrors(async (req, res, next) => {
-  const reservation = await Reservation.findById(req.params.id);
-  if (!reservation) return next(new ErrorHandler('Reservation not found', 404));
-
-  if (reservation.transporter?.toString() !== req.user.id) {
-    return next(new ErrorHandler('Forbidden', 403));
-  }
-
-  if (reservation.transportStatus !== 'ACCEPTÉ') {
-    return next(new ErrorHandler('Mission not in ACCEPTÉ state', 400));
-  }
-
-  reservation.transportStatus = 'LIVRÉ';
-  reservation.deliveredAt = new Date();
-
-  // B17 — optional proof-of-delivery photo (redesign plan §5.2 step 4).
-  const photoFile = req.files?.deliveryPhoto;
-  if (photoFile) {
-    const { validateImages, uploadImage } = require('../utils/imageUpload');
-    const invalid = validateImages([photoFile]);
-    if (invalid) return next(invalid);
-    reservation.deliveryPhoto = await uploadImage(photoFile, { folder: 'delivery-proofs' });
-  }
-
-  await reservation.save();
-
-  // S3-BE-07: notify the farmer
-  await notify(
-    reservation.user,
-    'TRANSPORT_DELIVERED',
-    'Livraison confirmée',
-    `Votre marchandise a été livrée`,
-    { reservationId: reservation._id },
-    { sms: true }
-  ).catch(err => console.error('Notification error:', err.message));
-
-  // Credit transporter immediately if billing already paid
-  try {
-    const Billing = require('../models/Billing');
-    const { creditTransporterWallet } = require('./billing.controller');
-    const billing = await Billing.findOne({ reservation: reservation._id, status: 'PAID' });
-    if (billing && billing.transportAmount > 0 && !billing.transporterPaidAt) {
-      await creditTransporterWallet(billing, reservation);
-    }
-  } catch (err) {
-    console.error('[transport payment]', err.message);
-  }
-
-  res.status(200).json({ success: true, data: reservation });
-});
-
-// GET /api/v1/reservations/transport-missions — transporter sees their missions
-exports.getTransportMissions = catchAsyncErrors(async (req, res, next) => {
-  const { status, page, limit } = req.query;
-  // 'NONE' means no active transport relationship — never a real mission to act on
-  const baseQuery = { transporter: req.user.id, transportStatus: { $ne: 'NONE' } };
-  const query = status ? { transporter: req.user.id, transportStatus: status } : baseQuery;
-
-  const [result, counts] = await Promise.all([
-    paginate(
-      Reservation, query, page, limit,
-      [{ path: 'user', select: 'name phone' }, { path: 'storage', select: 'name address location' }]
-    ),
-    statusCounts(Reservation, baseQuery, 'transportStatus'),
-  ]);
-  const data = await Promise.all(result.data.map(withTransportCommission));
-  res.status(200).json({ success: true, ...result, data, counts });
-});
+// Transport actions moved to /api/v1/missions (controllers/mission.controller.js).
 
 // S8-BE-02: Admin adjust reservation (dates, quantity, notes)
 exports.adjustReservation = catchAsyncErrors(async (req, res, next) => {
@@ -722,6 +512,8 @@ exports.adjustReservation = catchAsyncErrors(async (req, res, next) => {
 
   if (reservedFrom) reservation.reservedFrom = new Date(reservedFrom);
   if (reservedTo) reservation.reservedTo = new Date(reservedTo);
+  const lotError = lotQuantityError(reservation, quantity, quantityUnit);
+  if (lotError) return next(new ErrorHandler(lotError, 400, 'LOT_IN_USE'));
   if (quantity !== undefined) reservation.quantity = quantity;
   if (quantityUnit !== undefined) reservation.quantityUnit = quantityUnit;
   if (notes !== undefined) reservation.notes = notes;

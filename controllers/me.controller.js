@@ -1,6 +1,7 @@
 const catchAsyncErrors = require('../middlewares/catchAsyncErrors');
 const ErrorHandler = require('../utils/errorHandler');
 const Reservation = require('../models/Reservation');
+const Mission = require('../models/Mission');
 const Storage = require('../models/Storage');
 const Billing = require('../models/Billing');
 const Notification = require('../models/Notification');
@@ -139,32 +140,31 @@ async function ownerHome(userId) {
 }
 
 async function transporterTodo(userId) {
-  const missions = await Reservation.find({ transporter: userId, transportStatus: 'DEMANDÉ' })
-    .select('storage')
-    .populate('storage', 'name')
-    .sort({ createdAt: -1 })
+  const missions = await Mission.find({ transporter: userId, status: 'PROPOSED' })
+    .select('reference stops')
+    .sort({ requestedAt: -1 })
     .limit(10);
 
-  return missions.map(r => ({
-    id: `mission-${r._id}`,
+  return missions.map(m => ({
+    id: `mission-${m._id}`,
     type: 'MISSION_TO_RESPOND',
     title: 'Nouvelle mission de transport',
-    subtitle: r.storage?.name || 'Entrepôt',
-    link: `/transport/missions/${r._id}`,
+    subtitle: m.stops.find(s => s.kind === 'DROPOFF')?.label || m.reference,
+    link: `/transport/missions/${m._id}`,
     priority: 'normal',
   }));
 }
 
 async function transporterHome(userId) {
   const [assignedTrips, pendingRequests, completedTrips, earningsAgg, recent, todo] = await Promise.all([
-    Reservation.countDocuments({ transporter: userId, transportStatus: 'ACCEPTÉ' }),
-    Reservation.countDocuments({ transporter: userId, transportStatus: 'DEMANDÉ' }),
-    Reservation.countDocuments({ transporter: userId, transportStatus: 'LIVRÉ' }),
-    Reservation.aggregate([
-      { $match: { transporter: require('mongoose').Types.ObjectId.createFromHexString(userId.toString()), transportStatus: 'LIVRÉ' } },
-      { $group: { _id: null, total: { $sum: { $ifNull: ['$transportFee', 0] } } } },
+    Mission.countDocuments({ transporter: userId, status: { $in: ['ACCEPTED', 'IN_PROGRESS'] } }),
+    Mission.countDocuments({ transporter: userId, status: 'PROPOSED' }),
+    Mission.countDocuments({ transporter: userId, status: 'DELIVERED' }),
+    Mission.aggregate([
+      { $match: { transporter: require('mongoose').Types.ObjectId.createFromHexString(userId.toString()), status: 'DELIVERED' } },
+      { $group: { _id: null, total: { $sum: { $ifNull: ['$fee', 0] } } } },
     ]),
-    Reservation.find({ transporter: userId }).sort({ transportRequestedAt: -1 }).limit(5).populate('storage', 'name'),
+    Mission.find({ transporter: userId, status: { $ne: 'DRAFT' } }).sort({ requestedAt: -1 }).limit(5).select('reference status stops'),
     transporterTodo(userId),
   ]);
 
@@ -174,11 +174,11 @@ async function transporterHome(userId) {
       { label: 'Missions en attente', value: pendingRequests },
       { label: 'Gains', value: earningsAgg[0]?.total || 0 },
     ],
-    recent: recent.map(r => ({
-      id: r._id,
-      title: r.storage?.name || 'Entrepôt',
-      status: r.transportStatus,
-      link: `/transport/missions/${r._id}`,
+    recent: recent.map(m => ({
+      id: m._id,
+      title: m.stops.find(s => s.kind === 'DROPOFF')?.label || m.reference,
+      status: m.status,
+      link: `/transport/missions/${m._id}`,
     })),
     todo,
   };
@@ -193,7 +193,7 @@ async function badgeFor(userId, role, storageIds) {
     case 'TRANSFORMATEUR':
       return Reservation.countDocuments({ storage: { $in: storageIds }, status: 'EN_ATTENTE' });
     case 'TRANSPORTEUR':
-      return Reservation.countDocuments({ transporter: userId, transportStatus: 'DEMANDÉ' });
+      return Mission.countDocuments({ transporter: userId, status: 'PROPOSED' });
     case 'ADMIN': {
       const fortyEightHoursAgo = new Date(Date.now() - 48 * 60 * 60 * 1000);
       return Reservation.countDocuments({ status: 'EN_ATTENTE', createdAt: { $lte: fortyEightHoursAgo } });
