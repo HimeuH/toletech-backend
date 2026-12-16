@@ -175,7 +175,7 @@ exports.updatePayoutFrequency = catchAsyncErrors(async (req, res, next) => {
   }
 
   const allowed = req.user.roles || [];
-  if (!allowed.some(r => ['PROPRIETAIRE', 'TRANSFORMATEUR', 'TRANSPORTEUR', 'ADMIN'].includes(r))) {
+  if (!allowed.some(r => ['PROPRIETAIRE', 'TRANSPORTEUR', 'ADMIN'].includes(r))) {
     return next(new ErrorHandler('Forbidden', 403));
   }
 

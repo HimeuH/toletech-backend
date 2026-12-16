@@ -73,7 +73,7 @@ exports.createStorage = catchAsyncErrors(async (req, res, next) => {
   if (req.user.roles.includes('AGENT') && req.body.ownerId) {
     const User = require('../models/User');
     const owner = await User.findById(req.body.ownerId);
-    if (!owner || !owner.roles.some(r => ['PROPRIETAIRE', 'TRANSFORMATEUR'].includes(r))) {
+    if (!owner || !owner.roles.includes('PROPRIETAIRE')) {
       return next(new ErrorHandler('Invalid owner specified', 400));
     }
     ownerId = req.body.ownerId;

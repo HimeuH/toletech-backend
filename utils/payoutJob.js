@@ -28,8 +28,8 @@ async function runPayoutJob() {
     const user = wallet.user;
     if (!user) continue;
 
-    // Only process for PROPRIETAIRE, TRANSFORMATEUR, TRANSPORTEUR
-    const payableRoles = ['PROPRIETAIRE', 'TRANSFORMATEUR', 'TRANSPORTEUR'];
+    // Only process for PROPRIETAIRE, TRANSPORTEUR (processors only buy since TT-15)
+    const payableRoles = ['PROPRIETAIRE', 'TRANSPORTEUR'];
     if (!user.roles?.some(r => payableRoles.includes(r))) continue;
 
     const freqDays = user.payoutFrequencyDays ?? 15;

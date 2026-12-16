@@ -84,7 +84,7 @@ exports.getMyBillings = catchAsyncErrors(async (req, res, next) => {
   const userRoles = req.user.roles || [];
   if (userRoles.includes('AGRICULTEUR') && !userRoles.includes('ADMIN')) {
     baseQuery.user = req.user.id;
-  } else if (userRoles.some(r => ['PROPRIETAIRE', 'TRANSFORMATEUR'].includes(r)) && !userRoles.includes('ADMIN')) {
+  } else if (userRoles.includes('PROPRIETAIRE') && !userRoles.includes('ADMIN')) {
     const storages = await Storage.find({ owner: req.user.id }).select('_id');
     baseQuery.storage = { $in: storages.map(s => s._id) };
   } else if (userRoles.includes('ADMIN')) {

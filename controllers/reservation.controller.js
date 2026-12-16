@@ -666,7 +666,7 @@ exports.searchReservations = catchAsyncErrors(async (req, res, next) => {
   if (userRoles.includes('AGRICULTEUR') && !userRoles.includes('ADMIN') && !userRoles.includes('AGENT')) {
     query.user = req.user.id;
     if (storage) query.storage = storage;
-  } else if (userRoles.some(r => ['PROPRIETAIRE', 'TRANSFORMATEUR'].includes(r)) && !userRoles.includes('ADMIN')) {
+  } else if (userRoles.includes('PROPRIETAIRE') && !userRoles.includes('ADMIN')) {
     const ownedStorages = await Storage.find({ owner: req.user.id }).select('_id');
     query.storage = { $in: ownedStorages.map((s) => s._id) };
   } else if (userRoles.includes('AGENT') || userRoles.includes('ADMIN')) {

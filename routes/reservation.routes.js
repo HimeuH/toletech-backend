@@ -23,14 +23,14 @@ router.post(
 router.post('/quote', isAuthenticatedUser, reservationController.getQuote);
 
 // BE-015: owner dashboard — must come before /:id
-router.get('/owner', isAuthenticatedUser, authorizeRoles('PROPRIETAIRE', 'TRANSFORMATEUR', 'ADMIN'), reservationController.getOwnerReservations);
+router.get('/owner', isAuthenticatedUser, authorizeRoles('PROPRIETAIRE', 'ADMIN'), reservationController.getOwnerReservations);
 router.get('/my', isAuthenticatedUser, authorizeRoles('AGRICULTEUR'), reservationController.getMyReservations);
 router.get('/', isAuthenticatedUser, authorizeRoles('ADMIN', 'AGENT'), reservationController.getAllReservations);
 router.get('/search', isAuthenticatedUser, reservationController.searchReservations);
 router.get('/:id', isAuthenticatedUser, reservationController.getReservationById);
 router.put('/:id', isAuthenticatedUser, reservationController.updateReservation);
 // BE-014: owner approve/reject
-router.put('/:id/respond', isAuthenticatedUser, authorizeRoles('PROPRIETAIRE', 'TRANSFORMATEUR', 'ADMIN'), idempotency, reservationController.respondToReservation);
+router.put('/:id/respond', isAuthenticatedUser, authorizeRoles('PROPRIETAIRE', 'ADMIN'), idempotency, reservationController.respondToReservation);
 // Transport: see routes/mission.routes.js (/api/v1/missions).
 // S8: admin adjust + dispute management
 router.put('/:id/adjust', isAuthenticatedUser, authorizeRoles('ADMIN'), reservationController.adjustReservation);

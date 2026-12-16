@@ -5,6 +5,7 @@ const Mission = require('../models/Mission');
 const Storage = require('../models/Storage');
 const Billing = require('../models/Billing');
 const Notification = require('../models/Notification');
+const SupplyRequest = require('../models/SupplyRequest');
 
 /**
  * me.controller.js — B6/B7 (redesign plan §7, §3.3): one aggregate call for
@@ -139,6 +140,54 @@ async function ownerHome(userId) {
   };
 }
 
+// ── Processor (TRANSFORMATEUR): a buyer since TT-15 ──────────────────────────
+const SUPPLY_OPEN = ['RECEIVED', 'SEARCHING', 'SUPPLY_CONFIRMED', 'DELIVERY_SCHEDULED'];
+
+const supplyTitle = (r) => `${r.product} · ${(r.revisedQtyKg ?? r.requestedQtyKg).toLocaleString('fr-FR')} kg`;
+
+/** Deliveries coming: the processor has someone to receive them. */
+async function processorTodo(userId) {
+  const scheduled = await SupplyRequest.find({ transformer: userId, status: 'DELIVERY_SCHEDULED' })
+    .select('product requestedQtyKg revisedQtyKg desiredDate')
+    .sort({ desiredDate: 1 })
+    .limit(10);
+
+  return scheduled.map(r => ({
+    id: `supply-delivery-${r._id}`,
+    type: 'SUPPLY_DELIVERY_SCHEDULED',
+    title: `Livraison prévue : ${supplyTitle(r)}`,
+    subtitle: `Souhaitée le ${r.desiredDate.toLocaleDateString('fr-FR')}`,
+    link: `/approvisionnement/${r._id}`,
+    priority: 'normal',
+  }));
+}
+
+async function processorHome(userId) {
+  const [open, scheduled, delivered, recent, todo] = await Promise.all([
+    SupplyRequest.countDocuments({ transformer: userId, status: { $in: SUPPLY_OPEN } }),
+    SupplyRequest.countDocuments({ transformer: userId, status: 'DELIVERY_SCHEDULED' }),
+    SupplyRequest.countDocuments({ transformer: userId, status: 'DELIVERED' }),
+    SupplyRequest.find({ transformer: userId }).sort({ createdAt: -1 }).limit(5)
+      .select('product requestedQtyKg revisedQtyKg status'),
+    processorTodo(userId),
+  ]);
+
+  return {
+    stats: [
+      { label: 'Demandes en cours', value: open },
+      { label: 'Livraisons planifiées', value: scheduled },
+      { label: 'Demandes livrées', value: delivered },
+    ],
+    recent: recent.map(r => ({
+      id: r._id,
+      title: supplyTitle(r),
+      status: r.status,
+      link: `/approvisionnement/${r._id}`,
+    })),
+    todo,
+  };
+}
+
 async function transporterTodo(userId) {
   const missions = await Mission.find({ transporter: userId, status: 'PROPOSED' })
     .select('reference stops')
@@ -190,8 +239,9 @@ async function badgeFor(userId, role, storageIds) {
     case 'AGRICULTEUR':
       return Reservation.countDocuments({ user: userId, status: 'APPROUVÉ' });
     case 'PROPRIETAIRE':
-    case 'TRANSFORMATEUR':
       return Reservation.countDocuments({ storage: { $in: storageIds }, status: 'EN_ATTENTE' });
+    case 'TRANSFORMATEUR':
+      return SupplyRequest.countDocuments({ transformer: userId, status: 'DELIVERY_SCHEDULED' });
     case 'TRANSPORTEUR':
       return Mission.countDocuments({ transporter: userId, status: 'PROPOSED' });
     case 'ADMIN': {
@@ -205,7 +255,7 @@ async function badgeFor(userId, role, storageIds) {
 
 async function computeBadgesPerRole(user) {
   const roles = user.roles || [];
-  const needsStorageIds = roles.some(r => r === 'PROPRIETAIRE' || r === 'TRANSFORMATEUR');
+  const needsStorageIds = roles.includes('PROPRIETAIRE');
   const storageIds = needsStorageIds ? (await Storage.find({ owner: user.id }).select('_id')).map(s => s._id) : [];
 
   const entries = await Promise.all(roles.map(async role => [role, await badgeFor(user.id, role, storageIds)]));
@@ -222,8 +272,10 @@ exports.getHome = catchAsyncErrors(async (req, res, next) => {
   const [roleData, badges, unread] = await Promise.all([
     role === 'AGRICULTEUR'
       ? farmerHome(req.user.id)
-      : role === 'PROPRIETAIRE' || role === 'TRANSFORMATEUR'
+      : role === 'PROPRIETAIRE'
       ? ownerHome(req.user.id)
+      : role === 'TRANSFORMATEUR'
+      ? processorHome(req.user.id)
       : role === 'TRANSPORTEUR'
       ? transporterHome(req.user.id)
       : Promise.resolve({ stats: [], recent: [], todo: [] }),
@@ -253,7 +305,8 @@ exports.getTodo = catchAsyncErrors(async (req, res) => {
     roles.map(async role => {
       let items = [];
       if (role === 'AGRICULTEUR') items = await farmerTodo(req.user.id);
-      else if (role === 'PROPRIETAIRE' || role === 'TRANSFORMATEUR') items = await ownerTodo(req.user.id);
+      else if (role === 'PROPRIETAIRE') items = await ownerTodo(req.user.id);
+      else if (role === 'TRANSFORMATEUR') items = await processorTodo(req.user.id);
       else if (role === 'TRANSPORTEUR') items = await transporterTodo(req.user.id);
       return items.map(item => ({ ...item, role }));
     }),

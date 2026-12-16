@@ -302,7 +302,6 @@ const main = async () => {
     const owner1      = users.find(u => u.email === 'awa.ndiaye@example.com');
     const owner2      = users.find(u => u.email === 'serigne.mbaye@example.com');
     const owner3      = users.find(u => u.email === 'modou.fall@example.com');
-    const trans1      = users.find(u => u.email === 'fatou.seck@example.com');
     const trans2      = users.find(u => u.email === 'aminata.diouf@example.com');
     const transport1  = users.find(u => u.email === 'pape.ndiaye@transporteur.com');
     const farmer1     = users.find(u => u.email === 'moussa.diop@example.com');
@@ -374,10 +373,10 @@ const main = async () => {
         productType: 'Riz paddy, riz blanchi',
         isAvailable: true
       },
-      // 3 — Chambre Froide Thiès (trans1)
+      // 3 — Chambre Froide Thiès (owner2). Processors only buy since TT-15.
       {
-        owner: trans1._id,
-        createdBy: trans1._id,
+        owner: owner2._id,
+        createdBy: owner2._id,
         name: 'Chambre Froide Thiès',
         storageType: 'CHAMBRE_FROIDE',
         location: 'Thiès Centre',
@@ -394,10 +393,10 @@ const main = async () => {
         productType: 'Légumes, fruits, produits laitiers',
         isAvailable: true
       },
-      // 4 — Hangar Ziguinchor (trans2)
+      // 4 — Hangar Ziguinchor (owner3)
       {
-        owner: trans2._id,
-        createdBy: trans2._id,
+        owner: owner3._id,
+        createdBy: owner3._id,
         name: 'Hangar Casamance – Ziguinchor',
         storageType: 'HANGAR',
         location: 'Ziguinchor Sud',
@@ -614,7 +613,7 @@ const main = async () => {
       ownerMessage: 'Place réservée en zone B.',
       statusHistory: [
         { status: 'EN_ATTENTE', changedBy: farmer1._id, changedAt: daysFromNow(-4), message: 'Réservation initiale' },
-        { status: 'APPROUVÉ',   changedBy: trans1._id,  changedAt: daysFromNow(-3), message: 'Capacité disponible' },
+        { status: 'APPROUVÉ',   changedBy: owner2._id,  changedAt: daysFromNow(-3), message: 'Capacité disponible' },
         { status: 'CONFIRMÉ',   changedBy: admin._id,   changedAt: daysFromNow(-2), message: 'Confirmé' }
       ]
     });
@@ -637,7 +636,7 @@ const main = async () => {
       quantity: 300,
       quantityUnit: 'KG',
       notes: 'Mangues Kent, cueillies fermes.',
-      statusHistory: mangoHistory(farmer3, trans1)
+      statusHistory: mangoHistory(farmer3, owner2)
     });
     await Reservation.create({
       user: farmer4._id,
