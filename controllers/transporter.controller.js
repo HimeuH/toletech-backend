@@ -5,11 +5,13 @@ const ErrorHandler = require('../utils/errorHandler');
 const paginate = require('../utils/paginate');
 const mongoose = require('mongoose');
 const { computeEstimate } = require('../utils/senegalCities');
+const { BOOKABLE_TRANSPORTER } = require('../utils/profileCompletion');
 
 // GET /api/v1/transporters — list available transporters, optionally filter by zone + estimate price
 exports.listTransporters = catchAsyncErrors(async (req, res, next) => {
   const { zone, from, to, page, limit } = req.query;
-  const query = { roles: 'TRANSPORTEUR', isAvailableForTransport: true };
+  // Only transporters with a vehicle on file are offered (profileCompletion).
+  const query = { ...BOOKABLE_TRANSPORTER };
   if (zone) {
     query.serviceZones = { $in: [zone] };
   }

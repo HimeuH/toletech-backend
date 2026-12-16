@@ -3,7 +3,7 @@ const router = express.Router();
 const authController = require('../controllers/auth.controller');
 const { isAuthenticatedUser, authorizeRoles } = require('../middlewares/auth');
 const validate = require('../middlewares/validate');
-const { registerRules, loginRules, createAgentRules } = require('../validators/auth.validators');
+const { registerRules, loginRules, createAgentRules, updateProfileRules } = require('../validators/auth.validators');
 
 router.post('/register', registerRules, validate, authController.registerUser);
 router.post('/login', loginRules, validate, authController.loginUser);
@@ -15,7 +15,7 @@ router.put('/password/reset', authController.resetPassword);
 
 router.get('/me', isAuthenticatedUser, authController.getUserProfile);
 router.put('/password/update', isAuthenticatedUser, authController.updatePassword);
-router.put('/me/update', isAuthenticatedUser, authController.updateProfile);
+router.put('/me/update', isAuthenticatedUser, updateProfileRules, validate, authController.updateProfile);
 router.put('/me/notif-prefs', isAuthenticatedUser, authController.updateNotifPrefs);
 router.put('/me/avatar', isAuthenticatedUser, authController.updateAvatar);
 router.delete('/me/avatar', isAuthenticatedUser, authController.deleteAvatar);

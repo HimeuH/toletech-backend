@@ -1,5 +1,6 @@
 // Transport missions (all transports: farm → storage and cold rooms →
 // processor). Model and status flow: models/Mission.js.
+const { BOOKABLE_TRANSPORTER } = require('../utils/profileCompletion');
 const Mission = require('../models/Mission');
 const Reservation = require('../models/Reservation');
 const SupplyRequest = require('../models/SupplyRequest');
@@ -114,7 +115,7 @@ exports.createReservationMission = catchAsyncErrors(async (req, res, next) => {
     ));
   }
 
-  const transporter = await User.findOne({ _id: transporterId, roles: 'TRANSPORTEUR', isAvailableForTransport: true }).select('_id');
+  const transporter = await User.findOne({ _id: transporterId, ...BOOKABLE_TRANSPORTER }).select('_id');
   if (!transporter) return next(new ErrorHandler('Transporteur non disponible', 404));
 
   const mission = await missions.createReservationMission(

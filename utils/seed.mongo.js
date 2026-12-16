@@ -231,7 +231,7 @@ const main = async () => {
         phone: '+221774000001',
         roles: ['AGRICULTEUR'],
         location: 'Kaolack',
-        exploitationType: 'Grandes cultures',
+        exploitationTypes: ['CEREALS', 'CASH_CROPS'],
         crops: ['Mil', 'Maïs', 'Arachide', 'Niébé'],
         isActive: true,
         isVerified: true
@@ -243,7 +243,7 @@ const main = async () => {
         phone: '+221774000002',
         roles: ['AGRICULTEUR'],
         location: 'Ziguinchor',
-        exploitationType: 'Maraîchage et riziculture',
+        exploitationTypes: ['MARKET_GARDENING', 'RICE'],
         crops: ['Riz', 'Tomate', 'Oignon', 'Gombo'],
         isActive: true,
         isVerified: true
@@ -255,7 +255,7 @@ const main = async () => {
         phone: '+221774000003',
         roles: ['AGRICULTEUR'],
         location: 'Thiès',
-        exploitationType: 'Polyculture',
+        exploitationTypes: ['CEREALS', 'CASH_CROPS'],
         crops: ['Arachide', 'Mil', 'Sorgho'],
         isActive: true,
         isVerified: true
@@ -267,7 +267,7 @@ const main = async () => {
         phone: '+221774000004',
         roles: ['AGRICULTEUR'],
         location: 'Diourbel',
-        exploitationType: 'Oléagineux',
+        exploitationTypes: ['CASH_CROPS'],
         crops: ['Arachide', 'Sésame', 'Niébé'],
         isActive: true,
         isVerified: true
@@ -279,7 +279,7 @@ const main = async () => {
         phone: '+221774000005',
         roles: ['AGRICULTEUR'],
         location: 'Saint-Louis',
-        exploitationType: 'Riziculture irriguée',
+        exploitationTypes: ['RICE', 'MARKET_GARDENING'],
         crops: ['Riz', 'Tomate', 'Oignon'],
         isActive: true,
         isVerified: true
@@ -291,12 +291,14 @@ const main = async () => {
         phone: '+221774000006',
         roles: ['AGRICULTEUR'],
         location: 'Fatick',
-        exploitationType: 'Maraîchage',
+        exploitationTypes: ['MARKET_GARDENING'],
         crops: ['Oignon', 'Bissap', 'Pastèque', 'Piment'],
         isActive: true,
         isVerified: true
       }
     ]);
+    // Seeded profiles are complete: skip the post-sign-up "Votre activité" step.
+    await User.updateMany({}, { $set: { onboardedAt: new Date() } });
 
     const admin       = users.find(u => u.roles?.includes('ADMIN'));
     const agent1      = users.find(u => u.email === 'cheikh.ba@agent.toletech.com');

@@ -1,4 +1,5 @@
 const catchAsyncErrors = require('../middlewares/catchAsyncErrors');
+const { BOOKABLE_TRANSPORTER } = require('../utils/profileCompletion');
 const sendResponse = require('../utils/sendResponse');
 const Reservation = require('../models/Reservation');
 const Mission = require('../models/Mission');
@@ -164,7 +165,7 @@ exports.adminDashboard = catchAsyncErrors(async (req, res, next) => {
       { $match: { status: 'PAID', paidAt: { $gte: startOfLastMonth, $lt: startOfMonth } } },
       { $group: { _id: null, total: { $sum: '$totalAmount' } } },
     ]),
-    User.countDocuments({ roles: 'TRANSPORTEUR', isAvailableForTransport: true }),
+    User.countDocuments(BOOKABLE_TRANSPORTER),
     Review.aggregate([
       { $match: { isVisible: true } },
       { $group: { _id: null, avg: { $avg: '$rating' }, count: { $sum: 1 } } },

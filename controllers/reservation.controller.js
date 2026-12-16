@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { BOOKABLE_TRANSPORTER } = require('../utils/profileCompletion');
 const Reservation = require('../models/Reservation');
 const Storage = require('../models/Storage');
 const Billing = require('../models/Billing');
@@ -89,8 +90,8 @@ exports.createReservation = catchAsyncErrors(async (req, res, next) => {
   // with the wizard's estimate as the proposed fee.
   let wizardTransport = null;
   if (req.body.needsTransport && req.body.transporter) {
-    const transporter = await User.exists({ _id: req.body.transporter, roles: 'TRANSPORTEUR' });
-    if (!transporter) return next(new ErrorHandler('Transporteur introuvable', 400));
+    const transporter = await User.exists({ _id: req.body.transporter, ...BOOKABLE_TRANSPORTER });
+    if (!transporter) return next(new ErrorHandler('Transporteur non disponible', 400));
     const fee = Math.round(Number(req.body.transportFee));
     if (fee > 0) {
       wizardTransport = {

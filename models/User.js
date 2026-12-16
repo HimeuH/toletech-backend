@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
+const { EXPLOITATION_TYPES } = require('../utils/exploitationTypes');
 
 const userSchema = new mongoose.Schema(
   {
@@ -32,10 +33,20 @@ const userSchema = new mongoose.Schema(
       public_id: String,
       url: String
     },
-    // Shared profile field
+    // Shared profile fields
     location: String,
+    // Business identifiers, optional for every role: NINEA (Senegal tax id,
+    // or the national equivalent) and RCCM (trade register, stored in
+    // companyRegistration below).
+    ninea: { type: String, trim: true },
+    // Set when the user saves or postpones the "Votre activité" step after
+    // sign-up; until then the front opens that step at login.
+    onboardedAt: Date,
 
     // AGRICULTEUR fields
+    exploitationTypes: { type: [{ type: String, enum: EXPLOITATION_TYPES }], default: undefined },
+    // Legacy single free-text farm type, converted by
+    // scripts/migrate-profile-fields.js; no longer written.
     exploitationType: String,
     crops: [String],
 

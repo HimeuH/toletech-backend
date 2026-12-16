@@ -6,6 +6,7 @@ const Storage = require('../models/Storage');
 const Billing = require('../models/Billing');
 const Notification = require('../models/Notification');
 const SupplyRequest = require('../models/SupplyRequest');
+const { profileTodo } = require('../utils/profileCompletion');
 
 /**
  * me.controller.js — B6/B7 (redesign plan §7, §3.3): one aggregate call for
@@ -291,7 +292,12 @@ exports.getHome = catchAsyncErrors(async (req, res, next) => {
       role,
       stats: roleData.stats,
       recent: roleData.recent,
-      todo: roleData.todo,
+      // "Complétez votre profil" / transporter vehicle reminders, for the
+      // role being viewed (the vehicle one only on the transporter home).
+      todo: [
+        ...profileTodo(req.user).filter(item => !item.role || item.role === role),
+        ...roleData.todo,
+      ],
       storages: roleData.storages,
       badges: { perRole: badges, unread },
     },
@@ -312,6 +318,6 @@ exports.getTodo = catchAsyncErrors(async (req, res) => {
     }),
   );
 
-  const todo = perRole.flat().sort((a, b) => (a.priority === 'high' ? -1 : 0) - (b.priority === 'high' ? -1 : 0));
+  const todo = [...profileTodo(req.user), ...perRole.flat()].sort((a, b) => (a.priority === 'high' ? -1 : 0) - (b.priority === 'high' ? -1 : 0));
   res.status(200).json({ success: true, data: { todo } });
 });
