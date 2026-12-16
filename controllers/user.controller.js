@@ -4,12 +4,13 @@ const catchAsyncErrors = require('../middlewares/catchAsyncErrors');
 const ErrorHandler = require('../utils/errorHandler');
 const paginate = require('../utils/paginate');
 const sendSms = require('../utils/sendSms');
+const { farmFieldsFromBody } = require('../utils/exploitationTypes');
 
 // Create new user (admin / agent) — auto-generates password
 exports.createUser = catchAsyncErrors(async (req, res, next) => {
   const {
     name, email, phone, roles,
-    location, exploitationType, crops,
+    location, ninea,
     companyName, companyRegistration, contactPerson,
     assignedRegion, identificationNumber
   } = req.body;
@@ -18,7 +19,7 @@ exports.createUser = catchAsyncErrors(async (req, res, next) => {
 
   const user = await User.create({
     name, email, phone, roles,
-    location, exploitationType, crops,
+    location, ninea, ...farmFieldsFromBody(req.body),
     companyName, companyRegistration, contactPerson,
     assignedRegion, identificationNumber,
     password,

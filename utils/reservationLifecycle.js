@@ -4,6 +4,7 @@
 //
 // Flow: EN_ATTENTE → CONFIRMÉ on owner approval. APPROUVÉ is legacy — kept in
 // the enum for old data only, nothing new is set to it.
+const { BOOKABLE_TRANSPORTER } = require('./profileCompletion');
 const Billing = require('../models/Billing');
 const User = require('../models/User');
 const Mission = require('../models/Mission');
@@ -37,11 +38,7 @@ const applyConfirmationEffects = async (reservation) => {
     ? await Mission.findOne({ _id: reservation.mission, status: 'DRAFT' })
     : null;
   if (draft) {
-    const transporterAvailable = await User.exists({
-      _id: draft.transporter,
-      roles: 'TRANSPORTEUR',
-      isAvailableForTransport: true
-    });
+    const transporterAvailable = await User.exists({ _id: draft.transporter, ...BOOKABLE_TRANSPORTER });
     if (transporterAvailable) {
       const farmer = await User.findById(reservation.user?._id ?? reservation.user).select('name');
       await proposeMission(draft, { requesterName: farmer?.name });

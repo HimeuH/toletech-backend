@@ -9,6 +9,25 @@ const sendSms = require("../utils/sendSms");
 
 const crypto = require("crypto");
 const cloudinary = require("cloudinary");
+const { farmFieldsFromBody } = require("../utils/exploitationTypes");
+const { profileCompletion } = require("../utils/profileCompletion");
+
+// Where the verification code went, masked, so the code screen can say
+// "envoyé à a***@gmail.com" or "…au +221 ** *** ** 12" (OTP_CHANNEL decides,
+// and SMS is the fallback when the account has no email).
+const maskEmail = (email) => {
+  const [local, domain] = String(email).split("@");
+  return domain ? `${local.slice(0, 1)}***@${domain}` : "***";
+};
+const maskPhone = (phone) => {
+  const p = String(phone);
+  // "+221771234512" → "+221 ** *** ** 12" (country code + last two digits)
+  return p.length > 6 ? `${p.slice(0, 4)} ** *** ** ${p.slice(-2)}` : "***";
+};
+const otpTarget = (phone, email) =>
+  (process.env.OTP_CHANNEL || "sms") === "email" && email
+    ? { otpChannel: "email", otpSentTo: maskEmail(email) }
+    : { otpChannel: "sms", otpSentTo: maskPhone(phone) };
 
 // B9 — WebOTP (https://wicg.github.io/web-otp/) lets Chrome on Android
 // auto-fill the code from SMS without the user opening the Messages app,
@@ -105,12 +124,10 @@ exports.registerUser = catchAsyncErrors(async (req, res, next) => {
     roles,
     role, // legacy single-role support
     location,
-    exploitationType,
-    crops,
+    ninea,
     companyName,
     companyRegistration,
     contactPerson,
-    assignedRegion,
     vehicleType,
     vehicleCapacity,
     vehiclePlate,
@@ -129,12 +146,11 @@ exports.registerUser = catchAsyncErrors(async (req, res, next) => {
     phone,
     roles: userRoles,
     location,
-    exploitationType,
-    crops,
+    ninea,
+    ...farmFieldsFromBody(req.body),
     companyName,
     companyRegistration,
     contactPerson,
-    assignedRegion,
     vehicleType,
     vehicleCapacity,
     vehiclePlate,
@@ -151,6 +167,7 @@ exports.registerUser = catchAsyncErrors(async (req, res, next) => {
         ? "Inscription réussie. Vérifiez votre compte avec le code reçu par email."
         : "Inscription réussie. Vérifiez votre numéro avec le code reçu par SMS.",
       phone,
+      ...otpTarget(phone, email),
     });
   }
 
@@ -301,6 +318,7 @@ exports.getUserProfile = catchAsyncErrors(async (req, res, next) => {
   res.status(200).json({
     success: true,
     user,
+    completion: profileCompletion(user),
   });
 });
 
@@ -327,8 +345,7 @@ exports.updateProfile = catchAsyncErrors(async (req, res, next) => {
     "name",
     "email",
     "location",
-    "exploitationType",
-    "crops",
+    "ninea",
     "companyName",
     "companyRegistration",
     "contactPerson",
@@ -372,6 +389,19 @@ exports.updateProfile = catchAsyncErrors(async (req, res, next) => {
   allowed.forEach((field) => {
     if (req.body[field] !== undefined) newUserData[field] = req.body[field];
   });
+  Object.assign(newUserData, farmFieldsFromBody(req.body));
+  // An empty capacity clears it (Number("") would store 0).
+  if (newUserData.vehicleCapacity === "" || newUserData.vehicleCapacity === null) {
+    delete newUserData.vehicleCapacity;
+    newUserData.$unset = { vehicleCapacity: 1 };
+  }
+
+  // "Votre activité" saved or postponed: stop opening it at login. The
+  // first date is kept.
+  if (req.body.onboarded === true || req.body.onboarded === "true") {
+    const current = await User.findById(req.user.id).select("onboardedAt");
+    if (!current.onboardedAt) newUserData.onboardedAt = new Date();
+  }
 
   // If a new phone is being set, initiate OTP verification instead of saving directly
   if (req.body.phone) {
@@ -393,7 +423,7 @@ exports.updateProfile = catchAsyncErrors(async (req, res, next) => {
     runValidators: true,
   });
 
-  res.status(200).json({ success: true, data: user });
+  res.status(200).json({ success: true, data: user, completion: profileCompletion(user) });
 });
 
 // Logout user   =>   /api/v1/logout
@@ -899,6 +929,7 @@ exports.resendOtp = catchAsyncErrors(async (req, res, next) => {
   res.status(200).json({
     success: true,
     message: "Code renvoyé avec succès.",
+    ...otpTarget(phone, user.email),
   });
 });
 

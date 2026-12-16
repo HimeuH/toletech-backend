@@ -120,6 +120,7 @@ const seedDemo = async () => {
     password,
     isActive: true,
     isVerified: true,
+    onboardedAt: new Date(),
     // Fake numbers: never let a notification SMS/WhatsApp reach whoever owns them.
     notifPrefs: { sms: false, whatsapp: false, push: true }
   });
@@ -149,7 +150,7 @@ const seedDemo = async () => {
       phone: '+221700009003',
       roles: ['AGRICULTEUR'],
       location: 'Thiès',
-      exploitationType: 'Maraîchage',
+      exploitationTypes: ['MARKET_GARDENING'],
       crops: ['Oignon', 'Pomme de terre', 'Tomate']
     }),
     demoUser({
@@ -158,7 +159,7 @@ const seedDemo = async () => {
       phone: '+221700009004',
       roles: ['AGRICULTEUR'],
       location: 'Rufisque',
-      exploitationType: 'Maraîchage',
+      exploitationTypes: ['MARKET_GARDENING'],
       crops: ['Tomate', 'Mangue', 'Gombo']
     }),
     demoUser({

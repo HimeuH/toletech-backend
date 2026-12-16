@@ -5,6 +5,7 @@
 //   customer agrees → SUPPLY_CONFIRMED → agent creates the transport mission →
 //   transporter accepts (DELIVERY_SCHEDULED), collects (COLLECTED, stock out) →
 //   agent records the reception (DELIVERED).
+const { BOOKABLE_TRANSPORTER } = require('../utils/profileCompletion');
 const mongoose = require('mongoose');
 const SupplyRequest = require('../models/SupplyRequest');
 const SupplyAllocation = require('../models/SupplyAllocation');
@@ -368,7 +369,7 @@ exports.searchProducers = catchAsyncErrors(async (req, res) => {
   const query = { roles: 'AGRICULTEUR' };
   if (req.query.product) query.crops = { $regex: escapeRegex(req.query.product), $options: 'i' };
   if (req.query.region) query.location = { $regex: escapeRegex(req.query.region), $options: 'i' };
-  const farmers = await User.find(query).select('name phone location crops exploitationType').limit(100);
+  const farmers = await User.find(query).select('name phone location crops exploitationTypes').limit(100);
   res.status(200).json({ success: true, count: farmers.length, data: farmers });
 });
 
@@ -609,7 +610,7 @@ exports.createSupplyMission = catchAsyncErrors(async (req, res, next) => {
   if (badDates) return next(new ErrorHandler('Créneau invalide', 400, 'VALIDATION_ERROR', badDates));
   if (!Number.isFinite(proposedFee) || proposedFee < 0) return next(new ErrorHandler('Prix de la mission invalide', 400, 'VALIDATION_ERROR'));
 
-  const transporter = await User.findOne({ _id: transporterId, roles: 'TRANSPORTEUR', isAvailableForTransport: true }).select('_id');
+  const transporter = await User.findOne({ _id: transporterId, ...BOOKABLE_TRANSPORTER }).select('_id');
   if (!transporter) return next(new ErrorHandler('Transporteur non disponible', 404));
 
   const allocations = await SupplyAllocation.find({ supplyRequest: request._id, status: 'ALLOCATED' })
