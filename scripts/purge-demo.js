@@ -88,11 +88,17 @@ const main = async () => {
     // Capacity a CONFIRMÉ demo booking locked on a REAL storage.
     const capacityReleases = [];
     for (const r of reservations) {
-      if (r.status !== 'CONFIRMÉ' || !r.quantity || storageSet.has(String(r.storage))) continue;
-      const storage = await Storage.findById(r.storage).select('capacityUnit');
-      if (!storage) continue;
-      const converted = toStorageUnit(r.quantity, r.quantityUnit, storage.capacityUnit) ?? r.quantity;
-      capacityReleases.push({ storage: r.storage, converted });
+      if (!['CONFIRMÉ', 'VALIDÉ'].includes(r.status) || !r.quantity || storageSet.has(String(r.storage))) continue;
+      // What the reservation holds (utils/capacity.js). Older data without a
+      // recorded hold falls back to the convertible quantity.
+      // Read raw: the model default would turn a missing field into 0.
+      const raw = await Reservation.collection.findOne({ _id: r._id }, { projection: { capacityHeld: 1 } });
+      let converted = raw?.capacityHeld;
+      if (converted == null) {
+        const storage = await Storage.findById(r.storage).select('capacityUnit');
+        converted = storage ? (toStorageUnit(r.quantity, r.quantityUnit, storage.capacityUnit) ?? 0) : 0;
+      }
+      if (converted > 0) capacityReleases.push({ storage: r.storage, converted });
     }
 
     const targets = [

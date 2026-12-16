@@ -13,6 +13,8 @@ const startServer = async () => {
     require('./utils/payoutJob');
     // S3: auto-expire pending transport requests after 48h
     require('./utils/transportExpiryJob');
+    // Free the capacity of stays that have ended
+    require('./utils/capacityReleaseJob');
     // B5: push-first SMS fallback for deferred, still-unread notifications
     require('./utils/notificationFallbackJob');
 

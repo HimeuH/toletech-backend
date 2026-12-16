@@ -61,6 +61,9 @@ const reservationSchema = new mongoose.Schema(
     lotRef: { type: String, unique: true, sparse: true },
     allocatedQty: { type: Number, default: 0, min: 0 }, // kg promised to supply requests
     withdrawnQty: { type: Number, default: 0, min: 0 }, // kg physically taken out
+    // What this reservation holds on Storage.reservedCapacity, in the storage's
+    // unit. Maintained only by utils/capacity.js (syncCapacity).
+    capacityHeld: { type: Number, default: 0, min: 0 },
 
     // S8-BE-01: litige
     dispute: {
