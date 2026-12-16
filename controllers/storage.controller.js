@@ -5,15 +5,20 @@ const paginate = require('../utils/paginate');
 const { toStorageUnit, distanceKm } = require('../utils/units');
 const { computeStorageAmount } = require('../utils/pricing');
 const { thumbnailUrl } = require('../utils/cloudinaryUrl');
+const { availableBetweenMany } = require('../utils/capacity');
 const { validateImages, uploadImage, destroyImage } = require('../utils/imageUpload');
 
 // B10 (redesign plan §7) — enrich a raw Storage doc with the fields the new
 // fit-sorted search list needs: whether it fits the farmer's quantity,
 // the estimated total for their quantity/duration, distance from origin
 // (geo-search only) and a lightweight thumbnail instead of the raw upload.
-function enrichStorage(storage, { quantity, quantityUnit, durationDays, originCoords }) {
+// availableCapacity is what is free today, or over the searched dates when
+// the search has them (`availableById`, from availableBetweenMany).
+function enrichStorage(storage, { quantity, quantityUnit, durationDays, originCoords, availableById }) {
   const plain = storage.toObject ? storage.toObject() : storage;
-  const available = Math.max(0, (plain.capacity || 0) - (plain.reservedCapacity || 0));
+  const available = availableById?.has(String(plain._id))
+    ? availableById.get(String(plain._id))
+    : Math.max(0, (plain.capacity || 0) - (plain.reservedCapacity || 0));
 
   let fits = null;
   if (quantity) {
@@ -308,13 +313,23 @@ exports.searchStorages = catchAsyncErrors(async (req, res, next) => {
     originCoords: lat && lng ? [parseFloat(lng), parseFloat(lat)] : null,
   };
 
+  // With dates, "available" means over those dates (booked stays counted),
+  // not today — one query for the whole page of results.
+  const periodFrom = from ? new Date(from) : null;
+  const periodTo = to ? new Date(to) : null;
+  const periodAvailability = (storages) =>
+    periodFrom && periodTo && periodFrom < periodTo && storages.length
+      ? availableBetweenMany(storages, periodFrom, periodTo)
+      : Promise.resolve(null);
+
   // When using $near, sort is applied by MongoDB automatically — skip paginate's sort
   if (sortByDistance && lat && lng) {
     const raw = await Storage.find(query)
       .populate('owner', 'name email')
       .limit(parseInt(limit, 10) || 100);
+    const availableById = await periodAvailability(raw);
     const data = raw
-      .map(s => enrichStorage(s, enrichCtx))
+      .map(s => enrichStorage(s, { ...enrichCtx, availableById }))
       .sort((a, b) => {
         if (a.fits !== b.fits) return a.fits ? -1 : 1;
         return (a.distanceKm ?? Infinity) - (b.distanceKm ?? Infinity);
@@ -328,8 +343,9 @@ exports.searchStorages = catchAsyncErrors(async (req, res, next) => {
     const raw = await Storage.find(query)
       .populate('owner', 'name email')
       .limit(parseInt(limit, 10) || 20);
+    const availableById = await periodAvailability(raw);
     const data = raw
-      .map(s => enrichStorage(s, enrichCtx))
+      .map(s => enrichStorage(s, { ...enrichCtx, availableById }))
       // Fit-sorted (redesign plan §5.1 step 3): storages that fit the
       // requested quantity first, then by distance (already the $near order
       // when no quantity was given, so this is a no-op in that case).
@@ -341,5 +357,6 @@ exports.searchStorages = catchAsyncErrors(async (req, res, next) => {
   }
 
   const result = await paginate(Storage, query, page, limit, 'owner', { createdAt: -1 });
-  res.status(200).json({ success: true, ...result, data: result.data.map(s => enrichStorage(s, enrichCtx)) });
+  const availableById = await periodAvailability(result.data);
+  res.status(200).json({ success: true, ...result, data: result.data.map(s => enrichStorage(s, { ...enrichCtx, availableById })) });
 });

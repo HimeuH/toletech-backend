@@ -22,7 +22,7 @@ const { computeCommission } = require('../utils/payment');
 const { computeEstimate } = require('../utils/senegalCities');
 const { statusCounts } = require('../utils/statusCounts');
 const { checkCapacityForConfirm, applyConfirmationEffects } = require('../utils/reservationLifecycle');
-const { syncCapacity, isOccupying } = require('../utils/capacity');
+const { syncCapacity, isBooked, availableBetween, shortfallMessage } = require('../utils/capacity');
 const missions = require('../utils/missions');
 
 // Latest transport mission of a reservation, for lists and detail pages.
@@ -63,17 +63,16 @@ exports.createReservation = catchAsyncErrors(async (req, res, next) => {
     return next(new ErrorHandler('La quantité à stocker est requise', 400));
   }
 
-  // S2-BE-03: validate available capacity before creating
-  if (req.body.quantity && req.body.storage) {
-    const storage = await Storage.findById(req.body.storage).select('capacity reservedCapacity capacityUnit');
-    if (storage) {
-      const available = Math.max(0, (storage.capacity || 0) - (storage.reservedCapacity || 0));
-      const converted = toStorageUnit(req.body.quantity, req.body.quantityUnit, storage.capacityUnit);
-      if (converted !== null && converted > available) {
-        return next(new ErrorHandler(
-          `Capacité insuffisante. Disponible : ${available} ${storage.capacityUnit}, demandé : ${converted} ${storage.capacityUnit}`,
-          400
-        ));
+  // S2-BE-03: the stay must fit the storage over its own dates (other booked stays counted)
+  if (req.body.quantity && req.body.storage && req.body.reservedFrom && req.body.reservedTo) {
+    const storage = await Storage.findById(req.body.storage).select('capacity capacityUnit');
+    const from = new Date(req.body.reservedFrom);
+    const to = new Date(req.body.reservedTo);
+    const converted = storage ? toStorageUnit(req.body.quantity, req.body.quantityUnit, storage.capacityUnit) : null;
+    if (converted !== null && from < to) {
+      const { available } = await availableBetween(storage, from, to);
+      if (converted > available) {
+        return next(new ErrorHandler(shortfallMessage({ needed: converted, available, unit: storage.capacityUnit, from, to }), 400));
       }
     }
   }
@@ -142,7 +141,7 @@ exports.getQuote = catchAsyncErrors(async (req, res, next) => {
   }
 
   const storage = await Storage.findById(storageId).select(
-    'name owner capacity reservedCapacity capacityUnit costPerKgPerDay'
+    'name owner capacity capacityUnit costPerKgPerDay'
   );
   if (!storage) return next(new ErrorHandler('Entrepôt introuvable', 404, 'NOT_FOUND'));
 
@@ -155,10 +154,12 @@ exports.getQuote = catchAsyncErrors(async (req, res, next) => {
     days,
   });
 
-  const available = Math.max(0, (storage.capacity || 0) - (storage.reservedCapacity || 0));
+  // Over the requested period: the peak of the booked stays on those dates
+  // (a pending request being quoted is not booked, so never counted).
+  const { peak, available } = await availableBetween(storage, new Date(from), new Date(to));
   const convertedQty = toStorageUnit(quantity, quantityUnit, storage.capacityUnit);
   const fits = convertedQty !== null ? convertedQty <= available : null;
-  const reservedAfter = (storage.reservedCapacity || 0) + (convertedQty || 0);
+  const reservedAfter = peak + (convertedQty || 0);
   const capacityAfter = {
     reservedCapacity: reservedAfter,
     availableCapacity: Math.max(0, (storage.capacity || 0) - reservedAfter),
@@ -341,9 +342,9 @@ exports.updateReservation = catchAsyncErrors(async (req, res, next) => {
     });
   }
 
-  // Occupying after this change (confirmation, or a quantity / date edit on a
-  // confirmed stay): it must still fit, counting what it already holds.
-  if (isOccupying(reservation)) {
+  // Booked after this change (confirmation, or a quantity / date edit on a
+  // confirmed stay): it must still fit over its dates, other stays counted.
+  if (isBooked(reservation)) {
     const capacityError = await checkCapacityForConfirm(reservation);
     if (capacityError) return next(new ErrorHandler(capacityError, 400));
   }
@@ -500,7 +501,7 @@ exports.adjustReservation = catchAsyncErrors(async (req, res, next) => {
     message: message || 'Ajustement administrateur'
   });
 
-  if (isOccupying(reservation)) {
+  if (isBooked(reservation)) {
     const capacityError = await checkCapacityForConfirm(reservation);
     if (capacityError) return next(new ErrorHandler(capacityError, 400));
   }

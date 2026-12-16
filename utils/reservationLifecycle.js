@@ -8,16 +8,14 @@ const Billing = require('../models/Billing');
 const User = require('../models/User');
 const Mission = require('../models/Mission');
 const { proposeMission } = require('./missions');
-const { syncCapacity, capacityShortfall } = require('./capacity');
+const { syncCapacity, capacityShortfall, shortfallMessage } = require('./capacity');
 
-// Returns an error message when holding this reservation would exceed the
-// storage's remaining capacity, null otherwise (also null when the units
-// cannot be compared — see utils/capacity.js).
+// Returns an error message when the reservation would not fit its storage
+// over its dates (other booked stays counted), null otherwise — also null
+// when the units cannot be compared (see utils/capacity.js).
 const checkCapacityForConfirm = async (reservation) => {
   const short = await capacityShortfall(reservation);
-  return short
-    ? `Capacité insuffisante. Disponible : ${short.available} ${short.unit}, demandé : ${short.needed} ${short.unit}`
-    : null;
+  return short ? shortfallMessage(short) : null;
 };
 
 // Everything that happens once a reservation becomes CONFIRMÉ: lock capacity,
