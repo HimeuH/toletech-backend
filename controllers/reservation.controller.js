@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const Reservation = require('../models/Reservation');
 const Storage = require('../models/Storage');
 const Billing = require('../models/Billing');
@@ -134,10 +135,27 @@ exports.createReservation = catchAsyncErrors(async (req, res, next) => {
 // owner/transporter payout, not the farmer's total) — `provider` is included
 // for the front to show on the owner/agent side, not on the farmer wizard.
 exports.getQuote = catchAsyncErrors(async (req, res, next) => {
-  const { storageId, quantity, quantityUnit, from, to, transporterId, fromCity, toCity } = req.body;
+  const { storageId, quantity, quantityUnit, from, to, transporterId, fromCity, toCity, reservationId } = req.body;
 
   if (!storageId || !quantity || !from || !to) {
     return next(new ErrorHandler('storageId, quantity, from et to sont requis', 400, 'VALIDATION_ERROR'));
+  }
+  const periodFrom = new Date(from);
+  const periodTo = new Date(to);
+  if (Number.isNaN(periodFrom.getTime()) || Number.isNaN(periodTo.getTime())) {
+    return next(new ErrorHandler('Dates invalides', 400, 'VALIDATION_ERROR'));
+  }
+
+  // Editing a reservation: its current version is not counted against its
+  // new one. Only a reservation of this same storage can be excluded.
+  let excludeId;
+  if (reservationId) {
+    if (!mongoose.isValidObjectId(reservationId)) {
+      return next(new ErrorHandler('reservationId invalide', 400, 'VALIDATION_ERROR'));
+    }
+    const edited = await Reservation.exists({ _id: reservationId, storage: storageId });
+    if (!edited) return next(new ErrorHandler('Réservation introuvable pour cet entrepôt', 404, 'NOT_FOUND'));
+    excludeId = edited._id;
   }
 
   const storage = await Storage.findById(storageId).select(
@@ -156,7 +174,7 @@ exports.getQuote = catchAsyncErrors(async (req, res, next) => {
 
   // Over the requested period: the peak of the booked stays on those dates
   // (a pending request being quoted is not booked, so never counted).
-  const { peak, available } = await availableBetween(storage, new Date(from), new Date(to));
+  const { peak, available } = await availableBetween(storage, periodFrom, periodTo, { excludeId });
   const convertedQty = toStorageUnit(quantity, quantityUnit, storage.capacityUnit);
   const fits = convertedQty !== null ? convertedQty <= available : null;
   const reservedAfter = peak + (convertedQty || 0);
@@ -196,6 +214,16 @@ exports.getQuote = catchAsyncErrors(async (req, res, next) => {
       transport,
       total,
       fits,
+      // The period the capacity figures refer to: `booked` is the peak of the
+      // other booked stays over it, `available` what is left for this one.
+      period: {
+        from: periodFrom,
+        to: periodTo,
+        capacity: storage.capacity || 0,
+        unit: storage.capacityUnit,
+        booked: peak,
+        available,
+      },
       capacityAfter,
       // Provider-side preview only — never render this total/fee split for the farmer.
       provider: { gross: storageAmount, commission: commissionAmount, net: storageAmount - commissionAmount },
