@@ -9,6 +9,7 @@ const Wallet = require('../models/Wallet');
 const Transaction = require('../models/Transaction');
 const ProductType = require('../models/ProductType');
 const { DEFAULT_PRODUCTS } = require('../controllers/productType.controller');
+const { recomputeOccupancy } = require('./capacity');
 
 dotenv.config({ path: './config/config.env' });
 
@@ -750,6 +751,11 @@ const main = async () => {
     await Transaction.create(
       { wallet: wt1._id, type: 'CREDIT', amount: 18000, description: 'Transport mission — livraison confirmée', status: 'COMPLETED', processedAt: daysFromNow(-10) }
     );
+
+    // ── Storage occupancy ───────────────────────────────────────────────────────
+    // Reservations above are inserted directly, so no confirm hook ran:
+    // rebuild every hold and storage total (utils/capacity.js).
+    await recomputeOccupancy();
 
     // ── Summary ─────────────────────────────────────────────────────────────────
     console.log('\n✅  Seed complete\n');

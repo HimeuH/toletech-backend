@@ -221,7 +221,7 @@ const seedDemo = async () => {
       costPerKgPerDay: 4,
       acceptedProducts: ['Oignon', 'Pomme de terre'],
       isAvailable: true,
-      reservedCapacity: 10 // R3 below is CONFIRMÉ
+      reservedCapacity: 10 // R3 below is CONFIRMÉ (capacityHeld: 10)
     },
     {
       owner: owner2._id,
@@ -294,6 +294,7 @@ const seedDemo = async () => {
     reservedFrom: r3From,
     reservedTo: r3To,
     status: 'CONFIRMÉ',
+    capacityHeld: 10, // matches onionStore.reservedCapacity (utils/capacity.js)
     notes: '10 tonnes d’oignons, campagne 2026.',
     ownerMessage: 'Réservation confirmée. Livraison acceptée à partir de 8h.',
     statusHistory: history(

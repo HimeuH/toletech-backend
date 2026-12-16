@@ -22,6 +22,7 @@ const { computeCommission } = require('../utils/payment');
 const { computeEstimate } = require('../utils/senegalCities');
 const { statusCounts } = require('../utils/statusCounts');
 const { checkCapacityForConfirm, applyConfirmationEffects } = require('../utils/reservationLifecycle');
+const { syncCapacity, isOccupying } = require('../utils/capacity');
 const missions = require('../utils/missions');
 
 // Latest transport mission of a reservation, for lists and detail pages.
@@ -324,11 +325,6 @@ exports.updateReservation = catchAsyncErrors(async (req, res, next) => {
     if (overlapping) return next(new ErrorHandler('Storage already reserved in this period', 400));
   }
 
-  if (updates.status === 'CONFIRMÉ' && reservation.status !== 'CONFIRMÉ') {
-    const capacityError = await checkCapacityForConfirm(reservation);
-    if (capacityError) return next(new ErrorHandler(capacityError, 400));
-  }
-
   const lotError = lotQuantityError(reservation, updates.quantity, updates.quantityUnit);
   if (lotError) return next(new ErrorHandler(lotError, 400, 'LOT_IN_USE'));
 
@@ -352,23 +348,18 @@ exports.updateReservation = catchAsyncErrors(async (req, res, next) => {
     });
   }
 
+  // Occupying after this change (confirmation, or a quantity / date edit on a
+  // confirmed stay): it must still fit, counting what it already holds.
+  if (isOccupying(reservation)) {
+    const capacityError = await checkCapacityForConfirm(reservation);
+    if (capacityError) return next(new ErrorHandler(capacityError, 400));
+  }
+
   await reservation.save();
 
-  // S2-BE-02: atomic capacity updates on status transition
-  if (updates.status && updates.status !== previousStatus && reservation.quantity) {
-    const storage = await Storage.findById(reservation.storage).select('capacityUnit');
-    const converted = storage
-      ? (toStorageUnit(reservation.quantity, reservation.quantityUnit, storage.capacityUnit) ?? reservation.quantity)
-      : reservation.quantity;
-
-    // Capacity lock on CONFIRMÉ is done by applyConfirmationEffects below.
-    if (updates.status === 'ANNULÉ' && previousStatus === 'CONFIRMÉ') {
-      // Free capacity when a confirmed reservation is cancelled (admin only path)
-      await Storage.findByIdAndUpdate(reservation.storage, [
-        { $set: { reservedCapacity: { $max: [0, { $subtract: ['$reservedCapacity', converted] }] } } }
-      ]);
-    }
-  }
+  // Hold / free capacity to match the new state (cancel, quantity or date edit).
+  // A confirmation also goes through applyConfirmationEffects below — same sync, no double count.
+  await syncCapacity(reservation);
 
   if (['ANNULÉ', 'REJETÉ'].includes(updates.status) && updates.status !== previousStatus) {
     await missions.cancelPendingReservationMission(reservation, req.user.id, `Réservation ${updates.status === 'ANNULÉ' ? 'annulée' : 'refusée'}`);
@@ -486,16 +477,8 @@ exports.deleteReservation = catchAsyncErrors(async (req, res, next) => {
     return next(new ErrorHandler('Forbidden', 403));
   }
 
-  // S2: free capacity if a confirmed reservation is deleted
-  if (reservation.status === 'CONFIRMÉ' && reservation.quantity) {
-    const storage = await Storage.findById(reservation.storage).select('capacityUnit');
-    const converted = storage
-      ? (toStorageUnit(reservation.quantity, reservation.quantityUnit, storage.capacityUnit) ?? reservation.quantity)
-      : reservation.quantity;
-    await Storage.findByIdAndUpdate(reservation.storage, [
-      { $set: { reservedCapacity: { $max: [0, { $subtract: ['$reservedCapacity', converted] }] } } }
-    ]);
-  }
+  // Free whatever the reservation holds before it disappears.
+  await syncCapacity(reservation, { release: true });
 
   await Reservation.findByIdAndDelete(req.params.id);
   res.status(200).json({ success: true, message: 'Deleted successfully' });
@@ -524,7 +507,13 @@ exports.adjustReservation = catchAsyncErrors(async (req, res, next) => {
     message: message || 'Ajustement administrateur'
   });
 
+  if (isOccupying(reservation)) {
+    const capacityError = await checkCapacityForConfirm(reservation);
+    if (capacityError) return next(new ErrorHandler(capacityError, 400));
+  }
+
   await reservation.save();
+  await syncCapacity(reservation);
 
   // Notify the farmer of the adjustment
   await notify(
