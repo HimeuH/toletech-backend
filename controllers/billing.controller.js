@@ -35,7 +35,8 @@ exports.generateBilling = async (reservationId) => {
     costPerKgPerDay: storage.costPerKgPerDay,
     days,
   });
-  const transportAmount = reservation.needsTransport ? (reservation.transportFee || 0) : 0;
+  const { reservationTransportAmount } = require('../utils/missions');
+  const transportAmount = await reservationTransportAmount(reservation);
   const totalAmount = storageAmount + transportAmount;
 
   const billing = await Billing.create({
@@ -83,7 +84,7 @@ exports.getMyBillings = catchAsyncErrors(async (req, res, next) => {
   const userRoles = req.user.roles || [];
   if (userRoles.includes('AGRICULTEUR') && !userRoles.includes('ADMIN')) {
     baseQuery.user = req.user.id;
-  } else if (userRoles.some(r => ['PROPRIETAIRE', 'TRANSFORMATEUR'].includes(r)) && !userRoles.includes('ADMIN')) {
+  } else if (userRoles.includes('PROPRIETAIRE') && !userRoles.includes('ADMIN')) {
     const storages = await Storage.find({ owner: req.user.id }).select('_id');
     baseQuery.storage = { $in: storages.map(s => s._id) };
   } else if (userRoles.includes('ADMIN')) {
@@ -169,20 +170,21 @@ exports.getBillingByReservation = catchAsyncErrors(async (req, res, next) => {
  * Exported so the payment webhook controller can reuse it without duplication.
  */
 // Internal helper — credit transporter wallet for a delivered+paid billing
-exports.creditTransporterWallet = async (billing, reservation) => {
+// transporterId: the transporter of the reservation's delivered mission.
+exports.creditTransporterWallet = async (billing, transporterId) => {
   if (!billing.transportAmount || billing.transporterPaidAt) return;
-  if (!reservation.transporter) return;
+  if (!transporterId) return;
 
   const { creditWallet } = require('./wallet.controller');
   const { commissionAmount, mode, value } = await computeCommission(
     billing.transportAmount,
     'TRANSPORT',
-    { partnerId: reservation.transporter }
+    { partnerId: transporterId }
   );
   const net = billing.transportAmount - commissionAmount;
 
   await creditWallet(
-    reservation.transporter,
+    transporterId,
     net,
     `Paiement transport — facture #${billing._id}`,
     { relatedBilling: billing._id, type: 'TRANSPORT_PAYMENT' }
@@ -193,7 +195,7 @@ exports.creditTransporterWallet = async (billing, reservation) => {
   const notify = require('../utils/notify');
   const commissionLabel = mode === 'FIXED' ? `${commissionAmount} XOF` : `${value}%`;
   await notify(
-    reservation.transporter,
+    transporterId,
     'TRANSPORT_PAYMENT_RECEIVED',
     'Paiement transport reçu',
     `Vous avez reçu ${net} XOF pour la livraison (facture #${billing._id}, commission ${commissionLabel} déduite).`,
@@ -272,10 +274,14 @@ exports.processPaidBilling = async (billing) => {
   }
 
   // Credit transporter immediately if delivery already confirmed
-  if (billing.transportAmount > 0 && reservation?.transportStatus === 'LIVRÉ') {
-    await exports.creditTransporterWallet(billing, reservation).catch(err =>
-      console.error('[notify] transporter wallet:', err.message)
-    );
+  if (billing.transportAmount > 0 && reservation) {
+    const { missionOfReservation } = require('../utils/missions');
+    const mission = await missionOfReservation(reservation);
+    if (mission?.status === 'DELIVERED') {
+      await exports.creditTransporterWallet(billing, mission.transporter).catch(err =>
+        console.error('[notify] transporter wallet:', err.message)
+      );
+    }
   }
 };
 
@@ -288,9 +294,8 @@ exports.recalculateBilling = catchAsyncErrors(async (req, res, next) => {
   const reservation = billing.reservation;
   if (!reservation) return next(new ErrorHandler('Reservation not found on billing', 404));
 
-  const transportAmount = reservation.transportStatus === 'ACCEPTÉ' || reservation.transportStatus === 'LIVRÉ'
-    ? (reservation.transportFee || 0)
-    : 0;
+  const { reservationTransportAmount } = require('../utils/missions');
+  const transportAmount = await reservationTransportAmount(reservation);
 
   billing.transportAmount = transportAmount;
   billing.totalAmount = billing.storageAmount + transportAmount;

@@ -19,7 +19,8 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const mongoose = require('mongoose');
-const { User, Storage, Reservation, Billing } = require('../models');
+const { User, Storage, Reservation, Billing, Mission } = require('../models');
+const { nextReference } = require('../utils/reference');
 const CommissionConfig = require('../models/CommissionConfig');
 const ProductType = require('../models/ProductType');
 const { DEFAULT_PRODUCTS } = require('../controllers/productType.controller');
@@ -295,20 +296,35 @@ const seedDemo = async () => {
     status: 'CONFIRMÉ',
     notes: '10 tonnes d’oignons, campagne 2026.',
     ownerMessage: 'Réservation confirmée. Livraison acceptée à partir de 8h.',
-    needsTransport: true,
-    pickupLocation: 'Thiès',
-    transporter: transporter._id,
-    proposedTransportFee: 25000,
-    transportFee: 25000,
-    transportStatus: 'ACCEPTÉ',
-    transportRequestedAt: daysFromNow(-8),
-    transportAcceptedAt: daysFromNow(-7),
     statusHistory: history(
       ['EN_ATTENTE', farmer1, -10, 'Réservation initiale'],
       ['APPROUVÉ', owner1, -9, 'Dossier complet'],
       ['CONFIRMÉ', owner1, -8, 'Réservation confirmée']
     )
   });
+
+  const r3Mission = await Mission.create({
+    reference: await nextReference('M'),
+    purpose: 'RESERVATION',
+    reservation: r3._id,
+    transporter: transporter._id,
+    createdBy: farmer1._id,
+    status: 'ACCEPTED',
+    proposedFee: 25000,
+    fee: 25000,
+    requestedAt: daysFromNow(-8),
+    acceptedAt: daysFromNow(-7),
+    stops: [
+      { kind: 'PICKUP', label: farmer1.name, address: 'Thiès', contactName: farmer1.name, contactPhone: farmer1.phone, plannedQtyKg: 10000 },
+      { kind: 'DROPOFF', label: onionStore.name, storage: onionStore._id, contactName: owner1.name, contactPhone: owner1.phone, plannedQtyKg: 10000 }
+    ],
+    history: [
+      { status: 'PROPOSED', by: farmer1._id, at: daysFromNow(-8) },
+      { status: 'ACCEPTED', by: transporter._id, at: daysFromNow(-7) }
+    ]
+  });
+  r3.mission = r3Mission._id;
+  await r3.save();
 
   const r3Days = Math.max(1, Math.ceil((r3To - r3From) / (1000 * 60 * 60 * 24)));
   const r3StorageAmount = r3Days * onionStore.costPerKgPerDay * 10000; // 10 t = 10 000 kg

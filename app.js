@@ -135,6 +135,8 @@ const productTypeRoutes = require('./routes/productType.routes');
 const pushRoutes = require('./routes/push.routes');
 const meRoutes = require('./routes/me.routes');
 const cityRoutes = require('./routes/city.routes');
+const missionRoutes = require('./routes/mission.routes');
+const supplyRoutes = require('./routes/supply.routes');
 
 app.use('/api/v1/auth/login', loginLimiter);
 app.use('/api/v1/auth/register', registerLimiter);
@@ -153,6 +155,8 @@ app.use('/api/v1/notifications', notificationRoutes);
 app.use('/api/v1/agent', agentRoutes);
 app.use('/api/v1/dashboard', dashboardRoutes);
 app.use('/api/v1/transporters', transporterRoutes);
+app.use('/api/v1/missions', missionRoutes);
+app.use('/api/v1/supply-requests', supplyRoutes);
 app.use('/api/v1/reviews', reviewRoutes);
 app.use('/api/v1/wallet', walletRoutes);
 app.use('/api/v1/payments', paymentRoutes);

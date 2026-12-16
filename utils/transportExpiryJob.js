@@ -1,52 +1,37 @@
 /**
- * transportExpiryJob.js — Auto-expire pending transport requests after 48h.
+ * transportExpiryJob.js — Auto-expire transport missions left unanswered.
  *
- * If a transporter doesn't respond within 48h, the reservation's transport
- * fields are reset to NONE so the farmer can request a different transporter.
+ * A PROPOSED mission whose 48h window is over becomes EXPIRED; the farmer
+ * (reservation) or the agent (supply request) is told and can ask another
+ * transporter.
  *
- * Runs every hour.
- * Register in server.js: require('./utils/transportExpiryJob');
+ * Runs every hour. Registered in server.js.
  */
 const cron = require('node-cron');
-const Reservation = require('../models/Reservation');
-const notify = require('./notify');
-const templates = require('./notificationTemplates');
+const Mission = require('../models/Mission');
+const { afterExpired } = require('./missions');
 
 async function runTransportExpiryJob() {
   const now = new Date();
+  const due = await Mission.find({ status: 'PROPOSED', expiresAt: { $lte: now } }).select('_id');
+  if (!due.length) return;
 
-  const expired = await Reservation.find({
-    transportStatus: 'DEMANDÉ',
-    transportExpiresAt: { $lte: now }
-  });
+  console.log(`[transportExpiryJob] Expiring ${due.length} mission(s)`);
 
-  if (!expired.length) return;
-
-  console.log(`[transportExpiryJob] Expiring ${expired.length} pending request(s)`);
-
-  for (const reservation of expired) {
-    reservation.transportStatus = 'NONE';
-    reservation.transporter = undefined;
-    reservation.needsTransport = false;
-    reservation.proposedTransportFee = 0;
-    reservation.transportRejectedAt = now;
-    reservation.transportRejectionNote = 'Aucune réponse du transporteur dans les 48h';
-    reservation.transportExpiresAt = undefined;
-    await reservation.save();
-
-    const tpl = templates.TRANSPORT_REJECTED({
-      transporterName: 'Le transporteur',
-      note: 'Aucune réponse dans les délais impartis (48h)'
-    });
-
-    await notify(
-      reservation.user,
-      'TRANSPORT_REJECTED',
-      tpl.title,
-      tpl.inApp,
-      { reservationId: reservation._id },
-      { sms: true, smsText: tpl.sms }
-    ).catch(err => console.error('[transportExpiryJob] notify error:', err.message));
+  for (const { _id } of due) {
+    // Conditional on the status: a transporter accepting at the same moment wins.
+    const expired = await Mission.findOneAndUpdate(
+      { _id, status: 'PROPOSED' },
+      {
+        $set: { status: 'EXPIRED', rejectedAt: now, rejectionNote: 'Aucune réponse du transporteur dans les 48h' },
+        $unset: { expiresAt: 1 },
+        $push: { history: { status: 'EXPIRED', at: now, note: 'Aucune réponse dans les 48h' } },
+      },
+      { new: true }
+    );
+    if (expired) {
+      await afterExpired(expired).catch(err => console.error('[transportExpiryJob] notify error:', err.message));
+    }
   }
 }
 
@@ -56,3 +41,5 @@ cron.schedule('0 * * * *', () => {
     console.error('[transportExpiryJob]', err.message)
   );
 });
+
+module.exports = { runTransportExpiryJob };

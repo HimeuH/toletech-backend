@@ -1,6 +1,7 @@
 const catchAsyncErrors = require('../middlewares/catchAsyncErrors');
 const sendResponse = require('../utils/sendResponse');
 const Reservation = require('../models/Reservation');
+const Mission = require('../models/Mission');
 const Billing = require('../models/Billing');
 const Storage = require('../models/Storage');
 const User = require('../models/User');
@@ -59,12 +60,12 @@ exports.transporterDashboard = catchAsyncErrors(async (req, res) => {
   const userId = req.user.id;
 
   const [assignedTrips, pendingRequests, completedTrips, earningsAgg, user] = await Promise.all([
-    Reservation.countDocuments({ transporter: userId, transportStatus: 'ACCEPTÉ' }),
-    Reservation.countDocuments({ transporter: userId, transportStatus: 'DEMANDÉ' }),
-    Reservation.countDocuments({ transporter: userId, transportStatus: 'LIVRÉ' }),
-    Reservation.aggregate([
-      { $match: { transporter: require('mongoose').Types.ObjectId.createFromHexString(userId.toString()), transportStatus: 'LIVRÉ' } },
-      { $group: { _id: null, total: { $sum: { $ifNull: ['$transportFee', 0] } } } },
+    Mission.countDocuments({ transporter: userId, status: { $in: ['ACCEPTED', 'IN_PROGRESS'] } }),
+    Mission.countDocuments({ transporter: userId, status: 'PROPOSED' }),
+    Mission.countDocuments({ transporter: userId, status: 'DELIVERED' }),
+    Mission.aggregate([
+      { $match: { transporter: require('mongoose').Types.ObjectId.createFromHexString(userId.toString()), status: 'DELIVERED' } },
+      { $group: { _id: null, total: { $sum: { $ifNull: ['$fee', 0] } } } },
     ]),
     User.findById(userId).select('isAvailableForTransport'),
   ]);

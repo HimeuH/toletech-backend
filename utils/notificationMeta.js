@@ -25,6 +25,9 @@ const CATEGORY_BY_TYPE = {
   DISPUTE_OPENED: 'compte',
   DISPUTE_RESOLVED: 'compte',
   CAPACITY_LOW: 'compte',
+  SUPPLY_REQUEST_SUBMITTED: 'reservations',
+  SUPPLY_REQUEST_ASSIGNED: 'reservations',
+  SUPPLY_REQUEST_UPDATED: 'reservations',
   GENERAL: 'compte',
 };
 

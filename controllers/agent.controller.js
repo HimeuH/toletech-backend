@@ -28,7 +28,7 @@ exports.getRegionUsers = catchAsyncErrors(async (req, res, next) => {
 
   const users = await User.find(query).select('-password');
   const farmers = users.filter(u => u.roles.includes('AGRICULTEUR'));
-  const owners = users.filter(u => u.roles.some(r => ['PROPRIETAIRE', 'TRANSFORMATEUR'].includes(r)));
+  const owners = users.filter(u => u.roles.includes('PROPRIETAIRE'));
 
   res.status(200).json({
     success: true,

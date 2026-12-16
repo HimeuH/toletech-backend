@@ -1,7 +1,8 @@
 const dotenv = require('dotenv');
 const mongoose = require('mongoose');
 const connectDB = require('./db');
-const { User, Storage, Reservation, Billing, Otp } = require('../models');
+const { User, Storage, Reservation, Billing, Otp, Mission, SupplyRequest, SupplyAllocation, Counter } = require('../models');
+const { nextReference } = require('./reference');
 const CommissionConfig = require('../models/CommissionConfig');
 const PaymentProviderConfig = require('../models/PaymentProviderConfig');
 const Wallet = require('../models/Wallet');
@@ -55,7 +56,11 @@ const main = async () => {
       Transaction.deleteMany({}),
       CommissionConfig.deleteMany({}),
       PaymentProviderConfig.deleteMany({}),
-      ProductType.deleteMany({})
+      ProductType.deleteMany({}),
+      Mission.deleteMany({}),
+      SupplyRequest.deleteMany({}),
+      SupplyAllocation.deleteMany({}),
+      Counter.deleteMany({})
     ]);
 
     // ── Product types (same list as the admin "default products" action) ──────
@@ -297,7 +302,6 @@ const main = async () => {
     const owner1      = users.find(u => u.email === 'awa.ndiaye@example.com');
     const owner2      = users.find(u => u.email === 'serigne.mbaye@example.com');
     const owner3      = users.find(u => u.email === 'modou.fall@example.com');
-    const trans1      = users.find(u => u.email === 'fatou.seck@example.com');
     const trans2      = users.find(u => u.email === 'aminata.diouf@example.com');
     const transport1  = users.find(u => u.email === 'pape.ndiaye@transporteur.com');
     const farmer1     = users.find(u => u.email === 'moussa.diop@example.com');
@@ -369,10 +373,10 @@ const main = async () => {
         productType: 'Riz paddy, riz blanchi',
         isAvailable: true
       },
-      // 3 — Chambre Froide Thiès (trans1)
+      // 3 — Chambre Froide Thiès (owner2). Processors only buy since TT-15.
       {
-        owner: trans1._id,
-        createdBy: trans1._id,
+        owner: owner2._id,
+        createdBy: owner2._id,
         name: 'Chambre Froide Thiès',
         storageType: 'CHAMBRE_FROIDE',
         location: 'Thiès Centre',
@@ -389,10 +393,10 @@ const main = async () => {
         productType: 'Légumes, fruits, produits laitiers',
         isAvailable: true
       },
-      // 4 — Hangar Ziguinchor (trans2)
+      // 4 — Hangar Ziguinchor (owner3)
       {
-        owner: trans2._id,
-        createdBy: trans2._id,
+        owner: owner3._id,
+        createdBy: owner3._id,
         name: 'Hangar Casamance – Ziguinchor',
         storageType: 'HANGAR',
         location: 'Ziguinchor Sud',
@@ -609,9 +613,57 @@ const main = async () => {
       ownerMessage: 'Place réservée en zone B.',
       statusHistory: [
         { status: 'EN_ATTENTE', changedBy: farmer1._id, changedAt: daysFromNow(-4), message: 'Réservation initiale' },
-        { status: 'APPROUVÉ',   changedBy: trans1._id,  changedAt: daysFromNow(-3), message: 'Capacité disponible' },
+        { status: 'APPROUVÉ',   changedBy: owner2._id,  changedAt: daysFromNow(-3), message: 'Capacité disponible' },
         { status: 'CONFIRMÉ',   changedBy: admin._id,   changedAt: daysFromNow(-2), message: 'Confirmé' }
       ]
+    });
+
+    // ── TT-15 — supply demo (recette « 500 kg de mangues fermes ») ─────────────
+    // Two mango lots in cold rooms and one request from a processor, still
+    // RECEIVED, so the whole flow can be played from the agent queue.
+    const mangoHistory = (farmer, owner) => [
+      { status: 'EN_ATTENTE', changedBy: farmer._id, changedAt: daysFromNow(-6), message: 'Réservation initiale' },
+      { status: 'CONFIRMÉ',   changedBy: owner._id,  changedAt: daysFromNow(-5), message: 'Lot déposé' }
+    ];
+    await Reservation.create({
+      user: farmer3._id,
+      createdBy: farmer3._id,
+      storage: storages[3]._id,
+      product: 'Mangue',
+      reservedFrom: daysFromNow(-5),
+      reservedTo: daysFromNow(40),
+      status: 'CONFIRMÉ',
+      quantity: 300,
+      quantityUnit: 'KG',
+      notes: 'Mangues Kent, cueillies fermes.',
+      statusHistory: mangoHistory(farmer3, owner2)
+    });
+    await Reservation.create({
+      user: farmer4._id,
+      createdBy: farmer4._id,
+      storage: storages[5]._id,
+      product: 'Mangue',
+      reservedFrom: daysFromNow(-4),
+      reservedTo: daysFromNow(35),
+      status: 'CONFIRMÉ',
+      quantity: 200,
+      quantityUnit: 'KG',
+      notes: 'Mangues Keitt.',
+      statusHistory: mangoHistory(farmer4, owner1)
+    });
+    await SupplyRequest.create({
+      reference: await nextReference('APP'),
+      transformer: trans2._id,
+      contact: { firstName: 'Aminata', lastName: 'Diouf', phone: trans2.phone, companyName: trans2.companyName },
+      product: 'Mangue',
+      requestedQty: 500,
+      requestedUnit: 'KG',
+      requestedQtyKg: 500,
+      criteria: 'Fruits fermes, pour chips de mangue',
+      desiredDate: daysFromNow(10),
+      deliveryPlace: 'Atelier de transformation, Ziguinchor',
+      status: 'RECEIVED',
+      history: [{ action: 'SUBMITTED', to: 'RECEIVED', by: trans2._id }]
     });
 
     // ── Billings ────────────────────────────────────────────────────────────────
@@ -709,7 +761,8 @@ const main = async () => {
     storages.forEach((s, i) =>
       console.log(`  [${i}] ${s.storageType.padEnd(14)} ${s.name}`)
     );
-    console.log('\n── Reservations (9) — CONFIRMÉ(4) APPROUVÉ(1) EN_ATTENTE(2) REJETÉ(1) ANNULÉ(1)');
+    console.log('\n── Reservations (11) — CONFIRMÉ(6, dont 2 lots de mangues) APPROUVÉ(1) EN_ATTENTE(2) REJETÉ(1) ANNULÉ(1)');
+    console.log('── Approvisionnement : 1 demande REÇUE (aminata.diouf@example.com, 500 kg de mangues)');
     console.log('── Billings (4)     — PAID(2) PENDING(2)');
     console.log(`\n🧪  Wave test billing: farmer1 (moussa.diop@example.com / Password123!)`);
     console.log(`    Billing ID: ${billingTest._id}  |  Amount: ${r9Amount} XOF  |  status: PENDING`);

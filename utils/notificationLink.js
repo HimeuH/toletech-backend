@@ -9,13 +9,18 @@
  * so notifications work immediately, not only once the redesign ships.
  */
 module.exports = function resolveNotificationLink(type, data = {}) {
+  // The transporter reads a mission on /transport/missions/:missionId; the
+  // farmer/agent side of the same events goes to the reservation or the
+  // supply request the mission belongs to.
+  if (data.missionId && (type === 'TRANSPORT_ASSIGNED' || data.forTransporter)) {
+    return `/transport/missions/${data.missionId}`;
+  }
+
+  if (data.supplyRequestId) {
+    return `/approvisionnement/${data.supplyRequestId}`;
+  }
+
   if (data.reservationId) {
-    // The transporter side of a transport request lives on /transport/missions/:id
-    // (role TRANSPORTEUR); every other reservation-related type is read by the
-    // farmer/owner/agent side on /reservations/:id/detail.
-    if (type === 'TRANSPORT_ASSIGNED') {
-      return `/transport/missions/${data.reservationId}`;
-    }
     return `/reservations/${data.reservationId}/detail`;
   }
 
