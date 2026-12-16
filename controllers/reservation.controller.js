@@ -302,27 +302,20 @@ exports.updateReservation = catchAsyncErrors(async (req, res, next) => {
     }
   }
 
-  if (updates.reservedFrom && updates.reservedTo) {
-    const from = new Date(updates.reservedFrom);
-    const to = new Date(updates.reservedTo);
-
-    if (from >= to) return next(new ErrorHandler('reservedFrom must be before reservedTo', 400));
-    if (from < new Date()) return next(new ErrorHandler('Reservation cannot start in the past', 400));
-  }
-
+  // Date edit: storages are shared by capacity, so another stay on the same
+  // dates is not a conflict — the capacity check below decides. Validate the
+  // resulting period even when only one bound changes.
   if (updates.reservedFrom || updates.reservedTo) {
-    const newFrom = new Date(updates.reservedFrom || reservation.reservedFrom);
-    const newTo = new Date(updates.reservedTo || reservation.reservedTo);
+    const from = new Date(updates.reservedFrom || reservation.reservedFrom);
+    const to = new Date(updates.reservedTo || reservation.reservedTo);
 
-    const overlapping = await Reservation.findOne({
-      _id: { $ne: reservation._id },
-      storage: reservation.storage,
-      status: { $in: ['CONFIRMÉ', 'APPROUVÉ'] },
-      reservedFrom: { $lt: newTo },
-      reservedTo: { $gt: newFrom }
-    });
-
-    if (overlapping) return next(new ErrorHandler('Storage already reserved in this period', 400));
+    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
+      return next(new ErrorHandler('Invalid reservation dates', 400));
+    }
+    if (from >= to) return next(new ErrorHandler('reservedFrom must be before reservedTo', 400));
+    if (updates.reservedFrom && from < new Date()) {
+      return next(new ErrorHandler('Reservation cannot start in the past', 400));
+    }
   }
 
   const lotError = lotQuantityError(reservation, updates.quantity, updates.quantityUnit);
