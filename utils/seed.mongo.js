@@ -8,6 +8,7 @@ const Wallet = require('../models/Wallet');
 const Transaction = require('../models/Transaction');
 const ProductType = require('../models/ProductType');
 const { DEFAULT_PRODUCTS } = require('../controllers/productType.controller');
+const { toStorageUnit } = require('./units');
 
 dotenv.config({ path: './config/config.env' });
 
@@ -698,6 +699,21 @@ const main = async () => {
     await Transaction.create(
       { wallet: wt1._id, type: 'CREDIT', amount: 18000, description: 'Transport mission — livraison confirmée', status: 'COMPLETED', processedAt: daysFromNow(-10) }
     );
+
+    // ── Storage occupancy ───────────────────────────────────────────────────────
+    // Reservations above are inserted directly, so the confirm hook that keeps
+    // Storage.reservedCapacity up to date never ran: rebuild it from the stays
+    // that occupy space today (confirmed or validated, not yet ended), in the
+    // storage's own unit. Quantities that cannot be converted (kg in a room
+    // measured in m³) are left out rather than counted as if they were m³.
+    const occupying = await Reservation.find({ status: { $in: ['CONFIRMÉ', 'VALIDÉ'] }, reservedTo: { $gte: new Date() } })
+      .select('storage quantity quantityUnit');
+    for (const s of storages) {
+      const reserved = occupying
+        .filter(r => String(r.storage) === String(s._id) && r.quantity)
+        .reduce((sum, r) => sum + (toStorageUnit(r.quantity, r.quantityUnit, s.capacityUnit) ?? 0), 0);
+      await Storage.updateOne({ _id: s._id }, { $set: { reservedCapacity: Math.min(reserved, s.capacity || reserved) } });
+    }
 
     // ── Summary ─────────────────────────────────────────────────────────────────
     console.log('\n✅  Seed complete\n');
