@@ -153,10 +153,16 @@ exports.acceptMission = catchAsyncErrors(async (req, res, next) => {
 
 // PUT /api/v1/missions/:id/reject
 exports.rejectMission = catchAsyncErrors(async (req, res, next) => {
+  const mission = await Mission.findOne({ _id: req.params.id, transporter: req.user.id });
+  if (!mission) return next(new ErrorHandler('Mission introuvable', 404, 'NOT_FOUND'));
+  if (mission.status !== 'PROPOSED') {
+    return next(new ErrorHandler('Cette mission n\'attend plus de réponse', 400, 'MISSION_STATE'));
+  }
+
   const { note, reasonCode } = req.body;
   const now = new Date();
   const rejected = await Mission.findOneAndUpdate(
-    { _id: req.params.id, transporter: req.user.id, status: 'PROPOSED' },
+    { _id: mission._id, transporter: req.user.id, status: 'PROPOSED' },
     {
       $set: {
         status: 'REJECTED',

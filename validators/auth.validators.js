@@ -141,16 +141,18 @@ exports.createUserRules = [
 ];
 
 exports.loginRules = [
-  body("password").notEmpty().withMessage("Le mot de passe est requis"),
+  body("password").isString().withMessage("Le mot de passe est invalide").notEmpty().withMessage("Le mot de passe est requis"),
   body().custom((value, { req }) => {
     if (!req.body.email && !req.body.phone) {
       throw new Error("L'email ou le téléphone est requis");
     }
     return true;
   }),
-  body("email").optional().isEmail().withMessage("Adresse email invalide"),
+  body("email").optional().isString().withMessage("Adresse email invalide").isEmail().withMessage("Adresse email invalide"),
   body("phone")
     .optional()
+    .isString()
+    .withMessage("Numéro de téléphone invalide")
     .customSanitizer((value) =>
       typeof value === "string" ? value.replace(/[\s-]/g, "") : value,
     )

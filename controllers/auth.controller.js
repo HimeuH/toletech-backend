@@ -218,25 +218,22 @@ exports.loginUser = catchAsyncErrors(async (req, res, next) => {
 exports.forgotPassword = catchAsyncErrors(async (req, res, next) => {
   const { phone } = req.body;
 
-  if (!phone) {
+  if (!phone || typeof phone !== 'string' || !phone.trim()) {
     return next(new ErrorHandler("Le numéro de téléphone est requis.", 400, 'VALIDATION_ERROR'));
   }
 
-  const user = await User.findOne({ phone });
+  const cleanPhone = phone.trim();
+  const user = await User.findOne({ phone: cleanPhone });
 
-  if (!user) {
-    return next(new ErrorHandler("Aucun compte trouvé avec ce numéro.", 404, 'NOT_FOUND'));
+  if (user) {
+    await generateAndSendOtp(cleanPhone, 'RESET', user.email);
   }
 
-  await generateAndSendOtp(phone, 'RESET', user.email);
-
-  const channel = process.env.OTP_CHANNEL || 'sms';
+  // Generic response to prevent account enumeration
   res.status(200).json({
     success: true,
-    message: channel === 'email' && user.email
-      ? "Code envoyé par email. Utilisez-le pour vérifier votre identité avant de réinitialiser votre mot de passe."
-      : "Code envoyé par SMS. Utilisez-le pour vérifier votre identité avant de réinitialiser votre mot de passe.",
-    phone,
+    message: "Si un compte existe avec ce numéro, un code de réinitialisation a été envoyé.",
+    phone: cleanPhone,
   });
 });
 
@@ -279,7 +276,14 @@ exports.verifyResetOtp = catchAsyncErrors(async (req, res, next) => {
 exports.resetPassword = catchAsyncErrors(async (req, res, next) => {
   const { resetToken, password, confirmPassword } = req.body;
 
-  if (!resetToken || !password || !confirmPassword) {
+  if (
+    !resetToken ||
+    !password ||
+    !confirmPassword ||
+    typeof resetToken !== 'string' ||
+    typeof password !== 'string' ||
+    typeof confirmPassword !== 'string'
+  ) {
     return next(new ErrorHandler("resetToken, password et confirmPassword sont requis.", 400, 'VALIDATION_ERROR'));
   }
 
@@ -410,7 +414,7 @@ exports.updateProfile = catchAsyncErrors(async (req, res, next) => {
       await User.findByIdAndUpdate(req.user.id, {
         pendingPhone: req.body.phone,
       });
-      await generateAndSendOtp(req.body.phone, 'REGISTER', currentUser.email);
+      await generateAndSendOtp(req.body.phone, 'PHONE_CHANGE', currentUser.email);
       return res.status(200).json({
         success: true,
         message: "OTP sent to new phone number. Verify to confirm the change.",
@@ -478,6 +482,11 @@ exports.refreshToken = catchAsyncErrors(async (req, res, next) => {
   if (!user) {
     res.cookie('refreshToken', null, { expires: new Date(0), httpOnly: true, path: '/api/v1/auth' });
     return next(new ErrorHandler('Session expirée. Veuillez vous reconnecter.', 401, 'AUTH_INVALID'));
+  }
+
+  if (user.isActive === false) {
+    res.cookie('refreshToken', null, { expires: new Date(0), httpOnly: true, path: '/api/v1/auth' });
+    return next(new ErrorHandler('Ce compte a été désactivé. Contactez un administrateur.', 401, 'ACCOUNT_DEACTIVATED'));
   }
 
   const entry = user.refreshTokens.find((t) => t.tokenHash === tokenHash);
@@ -608,7 +617,7 @@ exports.verifyPhoneChange = catchAsyncErrors(async (req, res, next) => {
   }
 
   const { otp, error } = await checkOtp(
-    { phone: currentUser.pendingPhone, type: 'REGISTER', verified: false },
+    { phone: currentUser.pendingPhone, type: 'PHONE_CHANGE', verified: false },
     code,
   );
   if (error) return next(error);
@@ -911,25 +920,21 @@ exports.createAgent = catchAsyncErrors(async (req, res, next) => {
 exports.resendOtp = catchAsyncErrors(async (req, res, next) => {
   const { phone } = req.body;
 
-  if (!phone) {
+  if (!phone || typeof phone !== 'string' || !phone.trim()) {
     return next(new ErrorHandler("Le numéro de téléphone est requis.", 400, 'VALIDATION_ERROR'));
   }
 
-  const user = await User.findOne({ phone });
-  if (!user) {
-    return next(new ErrorHandler("Aucun utilisateur trouvé avec ce numéro.", 404, 'NOT_FOUND'));
+  const cleanPhone = phone.trim();
+  const user = await User.findOne({ phone: cleanPhone });
+
+  if (user && !user.isVerified) {
+    await generateAndSendOtp(cleanPhone, 'REGISTER', user.email);
   }
 
-  if (user.isVerified) {
-    return next(new ErrorHandler("Ce numéro est déjà vérifié.", 400, 'ALREADY_VERIFIED'));
-  }
-
-  await generateAndSendOtp(phone, 'REGISTER', user.email);
-
+  // Generic response to prevent account enumeration
   res.status(200).json({
     success: true,
-    message: "Code renvoyé avec succès.",
-    ...otpTarget(phone, user.email),
+    message: "Si ce numéro est associé à un compte en attente de vérification, un code a été envoyé.",
   });
 });
 

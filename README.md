@@ -68,6 +68,25 @@ Il crée :
 npm run dev        # http://localhost:3000/api/v1
 ```
 
+### Lancer les tests
+
+Les tests d'intégration et de sécurité (Jest + Supertest) s'exécutent uniquement sur une base MongoDB **locale** dédiée (`toletech_test`, par défaut `mongodb://127.0.0.1:27017/toletech_test`). Le lanceur refuse de démarrer si `TEST_MONGO_URI` pointe vers Atlas ou une base distante.
+
+1. Assurez-vous que MongoDB local tourne (`docker start toletech-mongo`).
+2. Lancez toute la suite :
+
+```bash
+npm test
+```
+
+Pour exécuter uniquement la suite de sécurité (injection NoSQL, brute force OTP, rate limiting, authentification, JWT, refresh tokens, RBAC/BOLA-IDOR, webhook Wave, Helmet/CORS) :
+
+```bash
+npx jest tests/security
+```
+
+*(Optionnel : surchargez l'URI locale avec `TEST_MONGO_URI=mongodb://127.0.0.1:27017/toletech_test npm test`.)*
+
 ## 4. Front
 
 ```bash

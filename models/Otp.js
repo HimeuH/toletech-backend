@@ -7,7 +7,7 @@ const otpSchema = new mongoose.Schema({
   verified: { type: Boolean, default: false },
   attempts: { type: Number, default: 0 },  // wrong codes tried; deleted at OTP_MAX_ATTEMPTS
   email: { type: String },                // set when OTP is sent via email
-  type: { type: String, enum: ['REGISTER', 'RESET', 'PHONE_NEW'], default: 'REGISTER' }
+  type: { type: String, enum: ['REGISTER', 'RESET', 'PHONE_CHANGE', 'PHONE_NEW'], default: 'REGISTER' }
 });
 
 // TTL index — MongoDB auto-deletes expired OTP docs
