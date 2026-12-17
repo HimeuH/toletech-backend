@@ -16,11 +16,15 @@ exports.isAuthenticatedUser = catchAsyncErrors(async (req, res, next) => {
         return next(new ErrorHandler('Veuillez vous connecter pour accéder à cette ressource.', 401, 'AUTH_REQUIRED'))
     }
 
-    const decoded = jwt.verify(token, process.env.JWT_SECRET)
+    const decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] })
     req.user = await User.findById(decoded.id);
 
     if (!req.user) {
         return next(new ErrorHandler('Votre session a expiré. Veuillez vous reconnecter.', 401, 'AUTH_EXPIRED'))
+    }
+
+    if (req.user.isActive === false) {
+        return next(new ErrorHandler('Ce compte a été désactivé. Contactez un administrateur.', 401, 'ACCOUNT_DEACTIVATED'))
     }
 
     next()

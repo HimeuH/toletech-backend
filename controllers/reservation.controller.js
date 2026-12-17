@@ -279,8 +279,14 @@ exports.getMyReservations = catchAsyncErrors(async (req, res, next) => {
 // BE-015: Owner reservation dashboard
 exports.getOwnerReservations = catchAsyncErrors(async (req, res, next) => {
   const storageIds = await Storage.find({ owner: req.user.id }).select('_id');
+  const ownedIdStrings = storageIds.map(s => s._id.toString());
   const baseQuery = { storage: { $in: storageIds.map(s => s._id) } };
-  if (req.query.storageId) baseQuery.storage = req.query.storageId;
+  if (req.query.storageId) {
+    if (!req.user.roles.includes('ADMIN') && !ownedIdStrings.includes(String(req.query.storageId))) {
+      return next(new ErrorHandler('Forbidden', 403, 'FORBIDDEN'));
+    }
+    baseQuery.storage = req.query.storageId;
+  }
 
   const query = req.query.status ? { ...baseQuery, status: req.query.status } : baseQuery;
 
